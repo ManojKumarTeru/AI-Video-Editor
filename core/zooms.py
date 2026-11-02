@@ -48,6 +48,13 @@ EMPHASIS_HOOK_PATTERNS = [
     r"\b(huge\s+mistake|biggest\s+mistake|wrong\s+way|common\s+error)\b",
     r"\b(if\s+you\s+want|how\s+to|how\s+you\s+can|here\s+is\s+how)\b",
     r"\b(pay\s+attention|listen\s+carefully|look\s+at\s+this|notice\s+that)\b",
+    r"\b(you\s+need\s+to\s+understand|understand\s+this|realize\s+this)\b",
+    r"\b(this\s+changes\s+everything|game\s+changer|biggest\s+shift)\b",
+    r"\b(the\s+real\s+reason|real\s+truth|truth\s+is|honestly|to\s+be\s+honest)\b",
+    r"\b(what\s+happens\s+is|here\s+is\s+what|what\s+you\s+don't\s+know)\b",
+    r"\b(in\s+2026|by\s+2026|future\s+of|next\s+few\s+years)\b",
+    r"\b(software\s+job|software\s+industry|earn\s+money|high\s+salary)\b",
+    r"\b(10x|100%|guarantee|proven|simple\s+trick)\b",
 ]
 
 # Actionable directives and strong semantic words
@@ -186,6 +193,7 @@ def plan_zooms(
     segments: List[Any],
     total_duration: float,
     scale: float = 1.15,
+    scale_tight: Optional[float] = None,
     min_wide_duration: float = 2.0,
     zoom_duration: float = 3.0,
     max_zoom_duration: float = 4.2,
@@ -196,7 +204,7 @@ def plan_zooms(
     Directs virtual multi-cam punch-in cuts using semantic importance and acoustic pauses.
     
     Top Editor Directing Rules:
-    - Punches in tightly (1.15x) on key takeaways, punchlines, and strong advice.
+    - Multi-scale depth: Punches to Tight (1.20x-1.22x) on high-emotion superlatives and Medium (1.15x) on core takeaways.
     - Pulls back to wide (1.0x) on explanations, listings, and context.
     - Snaps frame-accurately to the first spoken syllable of the sentence.
     - Never cuts during rapid succession (enforces hold times).
@@ -260,12 +268,15 @@ def plan_zooms(
                     z_end = min(clauses[i + 1].end_time, c_st + max_zoom_duration, max_allowed_time)
 
             if z_end - z_start >= 1.7:
+                is_tight = (c.attention_score >= 3.5)
+                effective_scale = (scale_tight if scale_tight is not None else round(scale + 0.05, 2)) if is_tight else scale
+                shot_type = "Tight Close-Up" if is_tight else "Medium Close-Up"
                 zoom_intervals.append(ZoomInterval(
                     start_time=round(z_start, 2),
                     end_time=round(z_end, 2),
-                    scale=scale,
+                    scale=effective_scale,
                     zoom_type="punch_in",
-                    reason=f"Attention Focus: '{c.text[:28]}...' ({c.reason})"
+                    reason=f"{shot_type}: '{c.text[:28]}...' ({c.reason})"
                 ))
                 last_zoom_end = z_end
 

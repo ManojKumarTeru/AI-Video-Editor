@@ -32,6 +32,13 @@ FONTS_DIR = ASSETS_DIR / "fonts"
 SFX_DIR = ASSETS_DIR / "sfx"
 GRAPHICS_DIR = ASSETS_DIR / "graphics"
 ANIMATED_GRAPHICS_DIR = GRAPHICS_DIR / "animated"
+BROLL_DIR = ASSETS_DIR / "broll"
+BROLL_CODING_DIR = BROLL_DIR / "coding"
+BROLL_FINANCE_DIR = BROLL_DIR / "finance"
+BROLL_LIFESTYLE_DIR = BROLL_DIR / "lifestyle"
+BROLL_TECH_DIR = BROLL_DIR / "tech"
+BROLL_FOCUS_DIR = BROLL_DIR / "focus"
+BROLL_TIME_DIR = BROLL_DIR / "time"
 TEMPLATES_DIR = BASE_DIR / "templates"
 
 
@@ -50,6 +57,13 @@ def ensure_directories():
         SFX_DIR,
         GRAPHICS_DIR,
         ANIMATED_GRAPHICS_DIR,
+        BROLL_DIR,
+        BROLL_CODING_DIR,
+        BROLL_FINANCE_DIR,
+        BROLL_LIFESTYLE_DIR,
+        BROLL_TECH_DIR,
+        BROLL_FOCUS_DIR,
+        BROLL_TIME_DIR,
         TEMPLATES_DIR,
     ]
     for d in dirs:
@@ -76,12 +90,16 @@ class TranscriptionConfig:
     cpu_threads: int = 4               # optimal for 8-core CPU without freezing system
     language: Optional[str] = "te"     # Default to Telugu ("te") or "auto"
     task: str = "translate"            # Default: translates foreign speech (e.g. Telugu) to English script
-    initial_prompt: str = "Telugu speech translated into fluent, modern English subtitles for YouTube video."
+    initial_prompt: str = (
+        "Transcribe YouTube video speech in fluent English and Romanized Tanglish. "
+        "All Telugu words must be written in standard English Latin script: "
+        "Nenu, Manam, Meeru, Neeku, Chaala, Bagundi, Bro, Software job, System design."
+    )
     beam_size: int = 5
     word_timestamps: bool = True
     vad_filter: bool = True            # Voice Activity Detection (skips silence)
-    vad_min_silence_ms: int = 400
-    vad_speech_pad_ms: int = 250
+    vad_min_silence_ms: int = 1500     # Generous silence threshold (1.5s) to avoid clipping natural pauses
+    vad_speech_pad_ms: int = 500       # 500ms speech padding around words
 
 
 @dataclass
@@ -97,7 +115,11 @@ class SubtitleConfig:
     shadow_width: int = 2              # 2px drop-shadow for 3D depth
     margin_bottom: int = 68            # Bottom safe zone (above player controls)
     kinetic_bounce_enabled: bool = True# Spring bounce scale animation on active spoken word
+    kinetic_scale: int = 120           # Initial spring bounce punch scale (%)
+    settle_scale: int = 106            # Settled hold scale after initial bounce (%)
+    emphasis_enabled: bool = True      # Semantic keyword emphasis highlights
     background_box: bool = False       # Optional opaque bounding box
+    format: str = "landscape"          # "landscape" or "shorts" (drives adaptive word density)
 
 
 @dataclass
@@ -120,9 +142,11 @@ class AudioConfig:
     lra: float = 11.0                    # Target Loudness Range
     high_pass_hz: int = 80               # High-pass filter cuts mic thumps & desk rumble
     low_pass_hz: int = 12000             # Low-pass filter cuts high-frequency hiss
-    presence_boost_db: float = 2.5       # Vocal clarity boost at 3000 Hz
+    vocal_warmth_hz: int = 220           # Parametric warmth frequency (proximity effect body)
+    warmth_boost_db: float = 1.8         # Vocal chest resonance boost in dB
+    presence_boost_db: float = 2.5       # Vocal clarity boost at 3200 Hz
     compression_threshold_db: float = -21.0
-    compression_ratio: float = 3.0       # Gentle 3:1 voice leveling
+    compression_ratio: float = 3.2       # Dynamic leveling (soft-knee compression)
 
     # Human-Grade Noise Suppression & Audio Comfort
     noise_gate_enabled: bool = True      # Silences phone handling noise, rustling, and loud breaths
@@ -133,16 +157,21 @@ class AudioConfig:
     spectral_denoise_amount: float = 12.0 # afftdn noise reduction in dB
     spectral_noise_floor: float = -25.0
     micro_fade_in_sec: float = 0.10      # 100ms micro audio fade-in to prevent harsh start clicks/pops
+    micro_fade_out_sec: float = 0.10     # 100ms micro audio fade-out to prevent sudden cut pops
 
-    music_base_volume: float = 0.16      # Background music baseline level (16%)
-    ducking_ratio: float = 6.0           # Sidechain ducking compression ratio
+    music_base_volume: float = 0.14      # Background music baseline level (14%)
+    ducking_ratio: float = 6.5           # Sidechain ducking compression ratio
     ducking_threshold: float = 0.03      # Sensitivity threshold for speech ducking
+    music_fade_out_sec: float = 0.60     # Smooth background music tail fade-out
     deesser_enabled: bool = True         # Vocal de-esser tames harsh S/T sibilance
     sfx_enabled: bool = True             # Micro-sound effects for badge popups & camera zooms
     sfx_pop_volume: float = 0.22         # Subtle pop level
+    sfx_click_volume: float = 0.24       # Snappy UI click level (Tharun Speaks style)
+    sfx_paper_volume: float = 0.28       # Textured paper slide foley level
     sfx_flash_volume: float = 0.45       # Camera shutter & electronic flash cut level (45%)
     sfx_whoosh_volume: float = 0.40      # Tactile whoosh cut level (40%)
-    sfx_thump_volume: float = 0.35       # Sub-bass thump impact level
+    sfx_whoosh_airy_volume: float = 0.36 # Clean high-frequency airy release whoosh level
+    sfx_thump_volume: float = 0.32       # Sub-bass thump impact level
 
 
 @dataclass

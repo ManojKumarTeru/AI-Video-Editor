@@ -35,31 +35,42 @@ PHRASE_TRANSLATIONS: List[Tuple[re.Pattern, str]] = [
     (re.compile(r"^idi\s+chala\s+important$", re.IGNORECASE), "this is very important"),
     (re.compile(r"^chala\s+important$", re.IGNORECASE), "very important"),
     (re.compile(r"^chala\s+baguntundi$", re.IGNORECASE), "will be very good"),
+    (re.compile(r"^(bro\s+)?(m[ie]{1,2}ku|n[ie]{1,2}ku)\s+software\s+job\s+(ra[a-z]*|radhu|raadu)$", re.IGNORECASE),
+     "bro you won't get a software job"),
+    (re.compile(r"^(m[ie]{1,2}ku|n[ie]{1,2}ku)\s+software\s+job\s+(ra[a-z]*|radhu|raadu)$", re.IGNORECASE),
+     "you won't get a software job"),
+    (re.compile(r"^dsa\s+(tho\s+patu|thopatu|tho\s+paatu)$", re.IGNORECASE),
+     "along with DSA"),
+    (re.compile(r"^system\s+design\s+and\s+the\s+programming\s+skills$", re.IGNORECASE),
+     "system design and programming skills"),
     (re.compile(r"^telusukondi$", re.IGNORECASE), "keep in mind"),
     (re.compile(r"^nerchukondi$", re.IGNORECASE), "learn this"),
 ]
 
 # Single-word dictionary mappings (case-insensitive)
 WORD_TRANSLATIONS: Dict[str, str] = {
-    # Pronouns & People
-    "miru": "you",
-    "meeru": "you",
-    "miku": "to you",
-    "meeku": "to you",
-    "mi": "your",
-    "mee": "your",
-    "nenu": "I",
-    "naku": "to me",
-    "naaku": "to me",
-    "na": "my",
-    "naa": "my",
-    "manam": "we",
-    "manamu": "we",
-    "mana": "our",
-    "vaallu": "they",
-    "valu": "they",
-    "atanu": "he",
-    "aame": "she",
+    # Pronouns & People (Transliterated directly to English script as requested: e.g. Nenu, Manam)
+    "nenu": "Nenu",
+    "manam": "Manam",
+    "manamu": "Manamu",
+    "miru": "Meeru",
+    "meeru": "Meeru",
+    "miku": "Meeku",
+    "meeku": "Meeku",
+    "neeku": "Neeku",
+    "neku": "Neeku",
+    "mi": "mee",
+    "mee": "mee",
+    "naku": "Naaku",
+    "naaku": "Naaku",
+    "na": "naa",
+    "naa": "naa",
+    "mana": "mana",
+    "vaallu": "Vaallu",
+    "valu": "Vaallu",
+    "atanu": "atanu",
+    "aame": "aame",
+    "bro": "Bro",
     "idi": "this",
     "adi": "that",
     "ivvi": "these",
@@ -89,6 +100,13 @@ WORD_TRANSLATIONS: Dict[str, str] = {
     "kada": "right?",
     "avunu": "yes",
     "anthe": "that is all",
+    "neeku": "for you",
+    "neku": "for you",
+    "raadu": "won't come",
+    "raadhu": "won't come",
+    "radhu": "won't come",
+    "thopatu": "along with",
+    "thopaatu": "along with",
     "ante": "meaning",
     # Time & Adverbs
     "eeroju": "today",
@@ -178,6 +196,14 @@ def translate_words_in_place(words: List[Any]) -> List[Any]:
 
             clean_token = re.sub(r"[^\w]", "", curr_word.word).lower().strip()
 
+            # Filter out broken unpronounceable hallucinated consonant clusters from background noise (e.g. dkkd, mdkklgd)
+            if len(clean_token) >= 4 and not any(v in clean_token for v in "aeiouy"):
+                i += 1
+                continue
+            if re.search(r"[bcdfghjklmnpqrstvwxz]{5,}", clean_token):
+                i += 1
+                continue
+
             if clean_token in WORD_TRANSLATIONS:
                 repl = WORD_TRANSLATIONS[clean_token]
                 # Preserve existing trailing punctuation and capitalization
@@ -193,7 +219,7 @@ def translate_words_in_place(words: List[Any]) -> List[Any]:
                     probability=curr_word.probability
                 ))
             else:
-                # English word: keep 100% original word and timestamp
+                # English or transliterated Tanglish word: keep 100% original word and timestamp
                 new_words.append(curr_word)
             i += 1
 

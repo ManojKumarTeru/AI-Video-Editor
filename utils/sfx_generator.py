@@ -90,6 +90,49 @@ def generate_snap_click(output_path: Path, sample_rate: int = 48000, duration: f
     return _write_mono_wav(output_path, samples, sample_rate, max_amp=25000)
 
 
+def generate_click_ui(output_path: Path, sample_rate: int = 48000, duration: float = 0.04) -> Path:
+    """
+    High-precision digital UI mouse click / key tap for text highlights and cards (Tharun Speaks style).
+    Layer 1: 2400Hz sharp transient impulse (t=0 to 4ms).
+    Layer 2: 850Hz soft acoustic chamber resonance with exponential decay.
+    """
+    num_samples = int(sample_rate * duration)
+    samples = []
+    for i in range(num_samples):
+        t = i / sample_rate
+        p = i / num_samples
+        env = (p / 0.03) if p < 0.03 else math.exp(-18.0 * (p - 0.03))
+        f = 2400.0 - 1500.0 * math.sqrt(p)
+        tone = math.sin(2.0 * math.pi * f * t) * 0.75 + math.sin(2.0 * math.pi * 850.0 * t) * 0.35
+        samples.append(math.tanh(tone * env * 1.3))
+    return _write_mono_wav(output_path, samples, sample_rate, max_amp=26000)
+
+
+def generate_paper_slide(output_path: Path, sample_rate: int = 48000, duration: float = 0.16) -> Path:
+    """
+    Textured paper slide / card reveal foley for visual cutaways (Tharun Speaks style).
+    Simulates physical fiber friction with resonant bandpass sweep (1200Hz -> 650Hz).
+    """
+    num_samples = int(sample_rate * duration)
+    rng = random.Random(777)
+    low = 0.0
+    band = 0.0
+    samples = []
+    for i in range(num_samples):
+        t = i / sample_rate
+        p = i / num_samples
+        env = math.sin(math.pi * p) ** 1.5
+        f_cut = 1200.0 - 550.0 * p
+        f_norm = 2.0 * math.sin(math.pi * min(0.45, f_cut / sample_rate))
+        q = 0.42
+        white = rng.random() * 2.0 - 1.0
+        low += f_norm * band
+        high = white - low - q * band
+        band += f_norm * high
+        samples.append(math.tanh(band * env * 1.4))
+    return _write_mono_wav(output_path, samples, sample_rate, max_amp=24000)
+
+
 # --- 2. CAMERA SHUTTERS & WHOOSHES ---
 
 def generate_camera_flash(output_path: Path, sample_rate: int = 48000, duration: float = 0.28) -> Path:
@@ -286,6 +329,32 @@ def generate_whoosh_deep(output_path: Path, sample_rate: int = 48000, duration: 
     return _write_mono_wav(output_path, samples, sample_rate, max_amp=28000)
 
 
+def generate_whoosh_airy(output_path: Path, sample_rate: int = 48000, duration: float = 0.22) -> Path:
+    """
+    Clean high-frequency airy whoosh (breath-like, non-metallic) for editorial transitions (Tharun Speaks style).
+    Smooth rising and falling air turbulence between 1400Hz and 3400Hz without heavy sub-bass.
+    """
+    num_samples = int(sample_rate * duration)
+    rng = random.Random(888)
+    low = 0.0
+    band = 0.0
+    samples = []
+    apex = 0.65
+    for i in range(num_samples):
+        t = i / sample_rate
+        p = i / num_samples
+        env = (p / apex) ** 2.0 if p < apex else math.exp(-12.0 * (p - apex))
+        f_cut = 1400.0 + 2000.0 * math.sin(p * math.pi)
+        f_norm = 2.0 * math.sin(math.pi * min(0.45, f_cut / sample_rate))
+        q = 0.35
+        white = rng.random() * 2.0 - 1.0
+        low += f_norm * band
+        high = white - low - q * band
+        band += f_norm * high
+        samples.append(math.tanh(band * env * 1.3))
+    return _write_mono_wav(output_path, samples, sample_rate, max_amp=26000)
+
+
 # --- 3. ACCENTS & CHIMES ---
 
 def generate_ding_chime(output_path: Path, sample_rate: int = 48000, duration: float = 0.18) -> Path:
@@ -402,7 +471,7 @@ def ensure_sfx_kit(force_rebuild: bool = False) -> Dict[str, List[Path]]:
     kit_dir = sfx_dir / "kit"
     kit_dir.mkdir(parents=True, exist_ok=True)
 
-    version_marker = kit_dir / "kit_v4.marker"
+    version_marker = kit_dir / "kit_v5.marker"
     needs_rebuild = force_rebuild or not version_marker.exists()
 
     pops_dir = kit_dir / "pops"
@@ -423,11 +492,14 @@ def ensure_sfx_kit(force_rebuild: bool = False) -> Dict[str, List[Path]]:
             ("pop_bubble.wav", generate_pop_bubble, pops_dir),
             ("pop_wooden.wav", generate_pop_wooden, pops_dir),
             ("snap_click.wav", generate_snap_click, pops_dir),
+            ("click_ui.wav", generate_click_ui, pops_dir),
+            ("paper_slide.wav", generate_paper_slide, pops_dir),
         ],
         "whooshes": [
             ("whoosh_fast.wav", generate_whoosh_fast, whooshes_dir),
             ("whoosh_smooth.wav", generate_whoosh_smooth, whooshes_dir),
             ("whoosh_deep.wav", generate_whoosh_deep, whooshes_dir),
+            ("whoosh_airy.wav", generate_whoosh_airy, whooshes_dir),
         ],
         "accents": [
             ("ding_chime.wav", generate_ding_chime, accents_dir),
@@ -506,7 +578,7 @@ def ensure_sfx_kit(force_rebuild: bool = False) -> Dict[str, List[Path]]:
 
     if needs_rebuild:
         try:
-            version_marker.write_text("v4_user_mp3_support", encoding="utf-8")
+            version_marker.write_text("v5_tharun_tactile_foley", encoding="utf-8")
         except Exception:
             pass
 

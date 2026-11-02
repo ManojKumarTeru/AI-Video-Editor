@@ -50,9 +50,18 @@ class BadgeKit:
 @dataclass
 class AudioSoundKit:
     pop_volume: float = 0.22
-    flash_volume: float = 0.45
-    whoosh_volume: float = 0.40
-    thump_volume: float = 0.35
+    click_volume: float = 0.24            # Crisp UI clicks (Tharun Speaks style)
+    paper_volume: float = 0.28            # Textured paper slide foley (Tharun Speaks style)
+    flash_volume: float = 0.45            # DSLR camera shutter + flash cut
+    whoosh_volume: float = 0.40           # Dynamic whoosh
+    whoosh_airy_volume: float = 0.36      # Clean high-frequency airy release whoosh
+    thump_volume: float = 0.35            # Sub-bass takeaway impact
+    warmth_boost_db: float = 1.8          # Vocal chest warmth (220Hz boost)
+    presence_boost_db: float = 2.5        # Vocal clarity presence (3.2kHz boost)
+    music_base_volume: float = 0.14       # Background music baseline volume
+    ducking_ratio: float = 6.0            # Sidechain ducking compression ratio
+    ducking_threshold: float = 0.03       # Voice threshold for music ducking
+    music_fade_out_sec: float = 0.60      # Velvet smooth music tail fade-out
     default_pop_variant: str = "clean"
     default_whoosh_variant: str = "fast"
 
@@ -68,6 +77,17 @@ class MotionGraphicsKit:
 
 
 @dataclass
+class CameraZoomKit:
+    scale_medium: float = 1.15
+    scale_tight: float = 1.20
+    headroom_factor: float = 0.35
+    wide_hold_longform: float = 4.0
+    zoom_hold_longform: float = 3.2
+    wide_hold_shorts: float = 1.8
+    zoom_hold_shorts: float = 2.4
+
+
+@dataclass
 class ProductionKit:
     name: str
     display_name: str
@@ -77,6 +97,7 @@ class ProductionKit:
     badges: BadgeKit = field(default_factory=BadgeKit)
     audio: AudioSoundKit = field(default_factory=AudioSoundKit)
     motion: MotionGraphicsKit = field(default_factory=MotionGraphicsKit)
+    camera: CameraZoomKit = field(default_factory=CameraZoomKit)
 
 
 # --- BUILT-IN PRODUCTION KITS ---
@@ -110,8 +131,18 @@ CREATOR_ELITE_KIT = ProductionKit(
     ),
     audio=AudioSoundKit(
         pop_volume=0.24,
+        click_volume=0.24,
+        paper_volume=0.26,
+        flash_volume=0.45,
         whoosh_volume=0.42,
-        thump_volume=0.35
+        whoosh_airy_volume=0.38,
+        thump_volume=0.35,
+        warmth_boost_db=1.4,
+        presence_boost_db=2.5,
+        music_base_volume=0.16,
+        ducking_ratio=6.0,
+        ducking_threshold=0.03,
+        music_fade_out_sec=0.60
     )
 )
 
@@ -144,8 +175,18 @@ NEON_CYBER_KIT = ProductionKit(
     ),
     audio=AudioSoundKit(
         pop_volume=0.22,
+        click_volume=0.25,
+        paper_volume=0.25,
+        flash_volume=0.48,
         whoosh_volume=0.45,
-        thump_volume=0.38
+        whoosh_airy_volume=0.40,
+        thump_volume=0.38,
+        warmth_boost_db=1.2,
+        presence_boost_db=2.8,
+        music_base_volume=0.18,
+        ducking_ratio=6.0,
+        ducking_threshold=0.03,
+        music_fade_out_sec=0.50
     )
 )
 
@@ -178,15 +219,86 @@ MINIMAL_STUDIO_KIT = ProductionKit(
     ),
     audio=AudioSoundKit(
         pop_volume=0.18,
+        click_volume=0.18,
+        paper_volume=0.22,
+        flash_volume=0.35,
         whoosh_volume=0.32,
-        thump_volume=0.28
+        whoosh_airy_volume=0.30,
+        thump_volume=0.28,
+        warmth_boost_db=1.0,
+        presence_boost_db=1.8,
+        music_base_volume=0.12,
+        ducking_ratio=5.0,
+        ducking_threshold=0.03,
+        music_fade_out_sec=0.80
+    )
+)
+
+THARUN_SPEAKS_KIT = ProductionKit(
+    name="tharun_speaks",
+    display_name="🎙️ Tharun Speaks (High-Density Storytelling & Editorial Aesthetic)",
+    description="Minimalist high-contrast typography, warm amber-gold highlights, tactile digital UI & paper foley, and cinematic natural skin grade.",
+    subtitles=SubtitleKit(
+        font_name="Montserrat",
+        font_size=52,
+        primary_color="&H00FFFFFF",
+        secondary_color="&H0007C1FF",  # Warm Amber Gold (&H00BBGGRR -> R=FF, G=C1, B=07)
+        outline_width=4,
+        shadow_width=2,
+        margin_bottom=70,
+        kinetic_scale=118,
+        background_pill=False          # Clean borderless floating text (editorial standard)
+    ),
+    grading=VisualGradeKit(
+        contrast=1.020,
+        saturation=1.035,
+        gamma=1.00,
+        s_curve_str="0/0 0.25/0.230 0.75/0.780 1/1",
+        vignette_angle="PI/16",
+        retention_bar_color="0xFFC107" # Warm Amber Gold
+    ),
+    badges=BadgeKit(
+        card_bg_alpha=0.92,
+        border_width=2,
+        category_color_map={
+            "AI": ("✦ AI", "0xC084FC"),
+            "TECH": ("⚡ TECH", "0x00F0FF"),
+            "KEY": ("★ KEY", "0xFFC107"),
+            "SKILL": ("● SKILL", "0x00FF9D"),
+            "POPULAR": ("◆ TOPIC", "0xFF5252"),
+        }
+    ),
+    audio=AudioSoundKit(
+        pop_volume=0.22,
+        click_volume=0.24,
+        paper_volume=0.28,
+        flash_volume=0.45,
+        whoosh_volume=0.38,
+        whoosh_airy_volume=0.36,
+        thump_volume=0.32,
+        warmth_boost_db=1.8,             # Intimate podcast chest warmth (+1.8dB @ 220Hz)
+        presence_boost_db=2.5,           # Crisp vocal articulation (+2.5dB @ 3.2kHz)
+        music_base_volume=0.13,          # Subtle ambient music backdrop (13% volume)
+        ducking_ratio=6.5,               # Deep sidechain ducking (-14dB drop behind voice)
+        ducking_threshold=0.03,
+        music_fade_out_sec=0.80          # Gentle 800ms tail fade on music
+    ),
+    camera=CameraZoomKit(
+        scale_medium=1.16,
+        scale_tight=1.22,
+        headroom_factor=0.34,          # Precise eye-line anchor (never cuts off hair/forehead)
+        wide_hold_longform=3.5,        # Snappier editorial pace
+        zoom_hold_longform=3.0,
+        wide_hold_shorts=1.6,          # Rapid pattern interrupts for Shorts
+        zoom_hold_shorts=2.2
     )
 )
 
 AVAILABLE_KITS: Dict[str, ProductionKit] = {
     "creator_elite": CREATOR_ELITE_KIT,
     "neon_cyber": NEON_CYBER_KIT,
-    "minimal_studio": MINIMAL_STUDIO_KIT
+    "minimal_studio": MINIMAL_STUDIO_KIT,
+    "tharun_speaks": THARUN_SPEAKS_KIT,
 }
 
 

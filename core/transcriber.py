@@ -96,6 +96,177 @@ def load_wav_as_numpy(wav_path: Path) -> np.ndarray:
     return audio
 
 
+EMPHASIS_KEYWORDS = {
+    "ai", "python", "java", "code", "coding", "developer", "software", "job", "career",
+    "salary", "money", "package", "growth", "income", "wealth", "focus", "habits",
+    "routine", "discipline", "mindset", "skill", "skills", "learn", "learning",
+    "future", "time", "hours", "tech", "cloud", "system", "engine", "scale", "cost",
+    "foundation", "architecture", "database", "fast", "study", "decision", "life"
+}
+
+
+def is_emphasis_word(word: str) -> bool:
+    """Checks if a spoken word qualifies for semantic visual emphasis (numbers, tech, career, core terms)."""
+    clean = re.sub(r"[^\w]", "", word).lower()
+    if not clean:
+        return False
+    if any(c.isdigit() for c in word) or "%" in word or "$" in word:
+        return True
+    return clean in EMPHASIS_KEYWORDS
+
+
+TELUGU_COMMON_WORDS: Dict[str, str] = {
+    # Pronouns & People (exact conversions requested by user: e.g. నేను -> Nenu, మనం -> Manam)
+    "నేను": "Nenu",
+    "మనం": "Manam",
+    "మనము": "Manamu",
+    "మీరు": "Meeru",
+    "మీకు": "Meeku",
+    "నీకు": "Neeku",
+    "నీ": "Nee",
+    "మీ": "Mee",
+    "నాకు": "Naaku",
+    "నా": "Naa",
+    "మాకు": "Maaku",
+    "మా": "Maa",
+    "వాళ్ళు": "Vaallu",
+    "వాళ్లు": "Vaallu",
+    "వారు": "Vaaru",
+    "అతను": "Atanu",
+    "ఆమె": "Aame",
+    "బ్రో": "Bro",
+
+    # Tech & Career
+    "సాఫ్ట్‌వేర్": "software",
+    "సాఫ్ట్‌వేర్లో": "software lo",
+    "సాఫ్ట్‌వేర్ లో": "software lo",
+    "జాబ్": "job",
+    "రాదు": "raadhu",
+    "రావాలంటే": "raavalante",
+    "రావాలి": "raavali",
+    "చెయ్యాలి": "cheyyali",
+    "చేయాలి": "cheyali",
+    "నేర్చుకోవాలి": "nerchukovali",
+    "భాష": "language",
+    "ప్రోగ్రామింగ్": "programming",
+    "స్కిల్స్": "skills",
+    "సిస్టమ్": "system",
+    "సిస్టం": "system",
+    "డిజైన్": "design",
+    "మరియు": "and",
+    "తోపాటు": "thopatu",
+    "తో పాటు": "thopatu",
+    "తోపాటూ": "thopatu",
+    "కదా": "kada",
+    "కదా?": "kada?",
+    "అర్థమైందా": "arthamainda",
+    "బాగుంది": "bagundi",
+    "చాలా": "chaala",
+    "ఉంది": "undi",
+    "లేదు": "ledu",
+}
+
+TELUGU_INDEPENDENT_VOWELS = {
+    '\u0C05': 'a', '\u0C06': 'aa', '\u0C07': 'i', '\u0C08': 'ee',
+    '\u0C09': 'u', '\u0C0A': 'oo', '\u0C0B': 'ru', '\u0C0E': 'e',
+    '\u0C0F': 'e', '\u0C10': 'ai', '\u0C12': 'o', '\u0C13': 'o',
+    '\u0C14': 'au'
+}
+
+TELUGU_CONSONANTS = {
+    '\u0C15': 'k', '\u0C16': 'kh', '\u0C17': 'g', '\u0C18': 'gh', '\u0C19': 'ng',
+    '\u0C1A': 'ch', '\u0C1B': 'chh', '\u0C1C': 'j', '\u0C1D': 'jh', '\u0C1E': 'ny',
+    '\u0C1F': 't', '\u0C20': 'th', '\u0C21': 'd', '\u0C22': 'dh', '\u0C23': 'n',
+    '\u0C24': 't', '\u0C25': 'th', '\u0C26': 'd', '\u0C27': 'dh', '\u0C28': 'n',
+    '\u0C2A': 'p', '\u0C2B': 'ph', '\u0C2C': 'b', '\u0C2D': 'bh', '\u0C2E': 'm',
+    '\u0C2F': 'y', '\u0C30': 'r', '\u0C31': 'r', '\u0C32': 'l', '\u0C33': 'l',
+    '\u0C35': 'v', '\u0C36': 'sh', '\u0C37': 'sh', '\u0C38': 's', '\u0C39': 'h'
+}
+
+TELUGU_VOWEL_SIGNS = {
+    '\u0C3E': 'aa', '\u0C3F': 'i', '\u0C40': 'ee', '\u0C41': 'u',
+    '\u0C42': 'oo', '\u0C43': 'ru', '\u0C46': 'e', '\u0C47': 'e',
+    '\u0C48': 'ai', '\u0C4A': 'o', '\u0C4B': 'o', '\u0C4C': 'au'
+}
+
+TELUGU_VIRAMA = '\u0C4D'    # ్
+TELUGU_ANUSVARA = '\u0C02'  # ం
+TELUGU_VISARGA = '\u0C03'   # ః
+
+
+def transliterate_telugu_word(word: str) -> str:
+    """Transliterates an individual Telugu word into natural English script / Tanglish."""
+    # Match leading/trailing punctuation
+    m = re.match(r"^([^\w\u0C00-\u0C7F]*)([\w\u0C00-\u0C7F]+)([^\w\u0C00-\u0C7F]*)$", word)
+    if not m:
+        lead, core, trail = "", word, ""
+    else:
+        lead, core, trail = m.group(1), m.group(2), m.group(3)
+
+    if core in TELUGU_COMMON_WORDS:
+        return f"{lead}{TELUGU_COMMON_WORDS[core]}{trail}"
+
+    if not re.search(r"[\u0C00-\u0C7F]", core):
+        return word
+
+    out = []
+    i = 0
+    n = len(core)
+    while i < n:
+        ch = core[i]
+        if ch in TELUGU_INDEPENDENT_VOWELS:
+            out.append(TELUGU_INDEPENDENT_VOWELS[ch])
+            i += 1
+        elif ch in TELUGU_CONSONANTS:
+            cons = TELUGU_CONSONANTS[ch]
+            if i + 1 < n:
+                next_ch = core[i + 1]
+                if next_ch == TELUGU_VIRAMA:
+                    out.append(cons)
+                    i += 2
+                elif next_ch in TELUGU_VOWEL_SIGNS:
+                    out.append(cons + TELUGU_VOWEL_SIGNS[next_ch])
+                    i += 2
+                else:
+                    # Inherent 'a'
+                    out.append(cons + 'a')
+                    i += 1
+            else:
+                out.append(cons + 'a')
+                i += 1
+        elif ch == TELUGU_ANUSVARA:
+            out.append('m')
+            i += 1
+        elif ch == TELUGU_VISARGA:
+            out.append('h')
+            i += 1
+        elif ch in TELUGU_VOWEL_SIGNS or ch == TELUGU_VIRAMA:
+            i += 1
+        else:
+            out.append(ch)
+            i += 1
+
+    translit = "".join(out)
+    return f"{lead}{translit}{trail}"
+
+
+def transliterate_indic_to_latin(text: str) -> str:
+    """
+    Transliterates Telugu and Indic script into readable English/Latin phonetic text (Tanglish).
+    Accurately handles inherent vowels (e.g. 'మనం' -> 'Manam', 'నేను' -> 'Nenu', 'మనము' -> 'Manamu').
+    """
+    if not text or not re.search(r"[\u0C00-\u0C7F\u0900-\u0D7F]", text):
+        return text
+
+    for k, v in TELUGU_COMMON_WORDS.items():
+        if " " in k and k in text:
+            text = text.replace(k, v)
+
+    tokens = text.split(" ")
+    res = [transliterate_telugu_word(t) for t in tokens]
+    return " ".join(res)
+
+
 class Transcriber:
     """Transcription engine powered by faster-whisper on CPU."""
 
@@ -151,20 +322,27 @@ class Transcriber:
         cache_file = config.CACHE_DIR / f"{input_media_path.stem}_{file_hash}_{task_name}_{lang_name}.json"
 
         if cache_file.exists() and not force_recompute:
-            print(f"Found cached transcription for '{input_media_path.name}'. Loading from cache...")
-            with open(cache_file, "r", encoding="utf-8") as f:
-                cached_data = json.load(f)
-            from core.tanglish import translate_tanglish_segments
-            loaded_segs = [
-                SubtitleSegment(
-                    start=seg["start"],
-                    end=seg["end"],
-                    text=seg["text"],
-                    words=[WordTimestamp(**w) for w in seg["words"]]
-                )
-                for seg in cached_data
-            ]
-            return translate_tanglish_segments(loaded_segs)
+            try:
+                with open(cache_file, "r", encoding="utf-8") as f:
+                    cached_data = json.load(f)
+            except Exception:
+                cached_data = []
+
+            if cached_data:
+                print(f"Found cached transcription for '{input_media_path.name}'. Loading from cache...")
+                from core.tanglish import translate_tanglish_segments
+                loaded_segs = [
+                    SubtitleSegment(
+                        start=seg["start"],
+                        end=seg["end"],
+                        text=seg["text"],
+                        words=[WordTimestamp(**w) for w in seg["words"]]
+                    )
+                    for seg in cached_data
+                ]
+                return translate_tanglish_segments(loaded_segs)
+            else:
+                print(f"Cache file for '{input_media_path.name}' is empty or invalid. Recomputing fresh transcription...")
 
         # Step 2: Extract audio as 16kHz mono WAV for Whisper
         temp_wav = config.TEMP_DIR / f"{input_media_path.stem}_16k.wav"
@@ -189,20 +367,27 @@ class Transcriber:
 
         print(f"Transcribing '{input_media_path.name}' (task={task}, language={target_lang or 'auto'}, model={self.cfg.model_size})...")
 
+        total_audio_sec = len(audio_array) / 16000.0
+        # For short clips (< 120s), VAD can aggressively clip tail speech or natural pauses.
+        # Use VAD only on longer media, or with relaxed thresholds.
+        use_vad = self.cfg.vad_filter if total_audio_sec > 120.0 else False
+        vad_parameters = dict(
+            min_silence_duration_ms=max(self.cfg.vad_min_silence_ms, 1500),
+            speech_pad_ms=max(self.cfg.vad_speech_pad_ms, 500),
+            threshold=0.30
+        ) if use_vad else None
+
         segments_gen, info = model.transcribe(
             audio_array,
             beam_size=self.cfg.beam_size,
             word_timestamps=self.cfg.word_timestamps,
-            vad_filter=self.cfg.vad_filter,
-            vad_parameters=dict(
-                min_silence_duration_ms=self.cfg.vad_min_silence_ms,
-                speech_pad_ms=self.cfg.vad_speech_pad_ms
-            ),
+            vad_filter=use_vad,
+            vad_parameters=vad_parameters,
             language=target_lang,
             task=task,
             initial_prompt=init_prompt,
             condition_on_previous_text=False,
-            no_speech_threshold=0.6
+            no_speech_threshold=None
         )
 
         detected_lang = info.language
@@ -215,8 +400,11 @@ class Transcriber:
             if segment.words:
                 for w in segment.words:
                     clean_w = re.sub(r"[【】「」\[\]]", "", w.word).strip()
-                    # Strictly filter out any words containing Telugu or Indic script characters
-                    if clean_w and not re.search(r"[\u0C00-\u0C7F\u0900-\u0D7F]", clean_w):
+                    # Transliterate Telugu/Indic script into Latin phonetic text instead of dropping it
+                    if re.search(r"[\u0C00-\u0C7F\u0900-\u0D7F]", clean_w):
+                        clean_w = transliterate_indic_to_latin(clean_w)
+                    clean_w = re.sub(r"[\u0C00-\u0C7F\u0900-\u0D7F]+", "", clean_w).strip()
+                    if clean_w:
                         words.append(WordTimestamp(
                             word=clean_w,
                             start=round(w.start, 2),
@@ -224,7 +412,8 @@ class Transcriber:
                             probability=round(w.probability, 2)
                         ))
             clean_text = re.sub(r"[【】「」\[\]]", "", segment.text).strip()
-            # Strictly remove any Telugu/Indic script characters from segment text
+            if re.search(r"[\u0C00-\u0C7F\u0900-\u0D7F]", clean_text):
+                clean_text = transliterate_indic_to_latin(clean_text)
             clean_text = re.sub(r"[\u0C00-\u0C7F\u0900-\u0D7F]+", "", clean_text).strip()
             clean_text = re.sub(r"\s+", " ", clean_text).strip(" :,-.")
             if clean_text and words:
@@ -241,9 +430,10 @@ class Transcriber:
         from core.tanglish import translate_tanglish_segments
         parsed_segments = translate_tanglish_segments(parsed_segments)
 
-        # Step 5: Save cache
-        with open(cache_file, "w", encoding="utf-8") as f:
-            json.dump([asdict(s) for s in parsed_segments], f, indent=2, ensure_ascii=False)
+        # Step 5: Save cache (only if non-empty segments were generated)
+        if parsed_segments:
+            with open(cache_file, "w", encoding="utf-8") as f:
+                json.dump([asdict(s) for s in parsed_segments], f, indent=2, ensure_ascii=False)
 
         print(f"Transcription complete: {len(parsed_segments)} segment(s) generated.")
         return parsed_segments
@@ -251,17 +441,29 @@ class Transcriber:
     def chunk_segments_for_subtitles(
         self,
         segments: List[SubtitleSegment],
-        max_words: int = 7,
-        max_chars: int = 36,
-        max_duration: float = 3.2
+        max_words: Optional[int] = None,
+        max_chars: Optional[int] = None,
+        max_duration: Optional[float] = None,
+        is_shorts: bool = False
     ) -> List[SubtitleSegment]:
         """
         Splits long Whisper speech segments into short, punchy subtitle cards (5+ YOE editor style).
-        Keeps captions readable, prevents edge-overflow, and preserves high viewer engagement.
+        Automatically adapts pacing:
+        - Shorts (9:16): 3-5 words per card (max 1.8s) for high eye-tracking velocity.
+        - Long-Form (16:9): 5-7 words per card (max 3.2s) for balanced editorial readability.
         """
+        if is_shorts:
+            effective_max_words = max_words if max_words is not None else 4
+            effective_max_chars = max_chars if max_chars is not None else 24
+            effective_max_duration = max_duration if max_duration is not None else 1.85
+        else:
+            effective_max_words = max_words if max_words is not None else 7
+            effective_max_chars = max_chars if max_chars is not None else 36
+            effective_max_duration = max_duration if max_duration is not None else 3.20
+
         chunked: List[SubtitleSegment] = []
         for seg in segments:
-            if not seg.words or len(seg.words) <= max_words:
+            if not seg.words or len(seg.words) <= effective_max_words:
                 chunked.append(seg)
                 continue
 
@@ -274,7 +476,7 @@ class Transcriber:
                 curr_duration = curr_words[-1].end - curr_words[0].start
                 is_punct = w.word.endswith((".", "?", "!", ":", ";"))
 
-                if is_punct or len(curr_words) >= max_words or curr_chars >= max_chars or curr_duration >= max_duration:
+                if is_punct or len(curr_words) >= effective_max_words or curr_chars >= effective_max_chars or curr_duration >= effective_max_duration:
                     chunk_text = " ".join([cw.word for cw in curr_words])
                     chunked.append(SubtitleSegment(
                         start=curr_words[0].start,
@@ -307,8 +509,8 @@ class Transcriber:
         lines = []
         idx = 1
         for seg in formatted_segments:
-            # Strictly filter out any Telugu or Indic characters or blank entries
-            clean_text = re.sub(r"[\u0C00-\u0C7F\u0900-\u0D7F]+", "", seg.text).strip()
+            seg_text = transliterate_indic_to_latin(seg.text)
+            clean_text = re.sub(r"[\u0C00-\u0C7F\u0900-\u0D7F]+", "", seg_text).strip()
             clean_text = re.sub(r"\s+", " ", clean_text).strip(" :,-.")
             if not clean_text:
                 continue
@@ -332,23 +534,39 @@ class Transcriber:
     ) -> Path:
         """
         Generates professional styled ASS subtitles with:
-        - Safe bottom margin (no overlap with YouTube UI)
-        - Crisp outlines for readability on any background
-        - Word-by-word progressive karaoke timing (\\kf tags)
-        - Card-by-card pacing so text never overflows off-screen
+        - Montserrat / clean editorial typography with automated Google Fonts autoloader
+        - Kinetic dual-layer spring pop animation on active spoken word
+        - Semantic keyword emphasis intelligence (numbers, tech, career, core terms)
+        - Safe bottom margin & responsive pacing for Shorts vs Long-Form
         """
         output_ass_path = Path(output_ass_path).resolve()
         output_ass_path.parent.mkdir(parents=True, exist_ok=True)
         s_cfg = style_cfg or config.SubtitleConfig()
 
-        # Apply pro pacing chunker
-        formatted_segments = self.chunk_segments_for_subtitles(segments)
+        is_shorts = (getattr(s_cfg, "format", "landscape") == "shorts")
+
+        # Resolve typography
+        try:
+            from utils.font_manager import resolve_font_family, ensure_font_assets
+            ensure_font_assets()
+            font_name = resolve_font_family(s_cfg.font_name)
+        except Exception:
+            font_name = s_cfg.font_name
+
+        # Apply format-aware pacing chunker
+        formatted_segments = self.chunk_segments_for_subtitles(segments, is_shorts=is_shorts)
 
         outline_w = getattr(s_cfg, "outline_width", 4)
         shadow_w = getattr(s_cfg, "shadow_width", 2)
         border_style = 3 if getattr(s_cfg, "background_box", False) else 1
         font_size = getattr(s_cfg, "font_size", 52)
         margin_v = getattr(s_cfg, "margin_bottom", 68)
+
+        # Kinetic bounce & emphasis parameters
+        kinetic_bounce = getattr(s_cfg, "kinetic_bounce_enabled", True)
+        kinetic_scale = getattr(s_cfg, "kinetic_scale", 118)
+        settle_scale = getattr(s_cfg, "settle_scale", 106)
+        emphasis_enabled = getattr(s_cfg, "emphasis_enabled", True)
 
         header = f"""[Script Info]
 Title: AI-Editor Professional Captions
@@ -360,7 +578,7 @@ PlayResY: 1080
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: ProCaptions,{s_cfg.font_name},{font_size},{s_cfg.primary_color},{s_cfg.secondary_color},{s_cfg.outline_color},&H80000000,-1,0,0,0,100,100,0,0,{border_style},{outline_w},{shadow_w},2,40,40,{margin_v},1
+Style: ProCaptions,{font_name},{font_size},{s_cfg.primary_color},{s_cfg.secondary_color},{s_cfg.outline_color},&H80000000,-1,0,0,0,100,100,0,0,{border_style},{outline_w},{shadow_w},2,40,40,{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -369,18 +587,24 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         sec_color = s_cfg.secondary_color if s_cfg.secondary_color.endswith("&") else f"{s_cfg.secondary_color}&"
 
         for seg in formatted_segments:
-            # Strictly verify segment contains valid English words and no Telugu script
-            clean_seg_text = re.sub(r"[\u0C00-\u0C7F\u0900-\u0D7F]+", "", seg.text).strip()
+            seg_text = transliterate_indic_to_latin(seg.text)
+            clean_seg_text = re.sub(r"[\u0C00-\u0C7F\u0900-\u0D7F]+", "", seg_text).strip()
             clean_seg_text = re.sub(r"\s+", " ", clean_seg_text).strip(" :,-.")
-            valid_words = [
-                w for w in (seg.words or [])
-                if not re.search(r"[\u0C00-\u0C7F\u0900-\u0D7F]", w.word) and w.word.strip()
-            ]
+            valid_words = []
+            for w in (seg.words or []):
+                w_str = transliterate_indic_to_latin(w.word)
+                w_str = re.sub(r"[\u0C00-\u0C7F\u0900-\u0D7F]+", "", w_str).strip()
+                if w_str:
+                    valid_words.append(WordTimestamp(
+                        word=w_str,
+                        start=w.start,
+                        end=w.end,
+                        probability=w.probability
+                    ))
             if not clean_seg_text or not valid_words:
                 continue
 
-            if getattr(s_cfg, "kinetic_bounce_enabled", True):
-                # 5+ YOE Kinetic Word-by-Word Pop: Spoken word scales up by 120%, thickens stroke & glows accent color
+            if kinetic_bounce:
                 num_words = len(valid_words)
                 for i, active_w in enumerate(valid_words):
                     w_start = active_w.start
@@ -401,12 +625,27 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
                     chunk_display = []
                     for j, w in enumerate(valid_words):
+                        is_emp = emphasis_enabled and is_emphasis_word(w.word)
                         if j == i:
-                            # Active popping word with 120% spring scale, heavy stroke contrast & vibrant color accent
-                            pop_word = f"{{\\c{sec_color}\\b1\\bord5\\shad3\\fscx120\\fscy120\\t(0,100,\\fscx108\\fscy108)}}{w.word}{{\\r}}"
+                            # Active popping word with spring scale, stroke contrast & vibrant color accent
+                            active_scale = kinetic_scale + (4 if is_emp else 0)
+                            active_settle = settle_scale + (2 if is_emp else 0)
+                            active_bord = max(outline_w + 1, 4)
+                            active_shad = max(shadow_w + 1, 3)
+
+                            pop_word = (
+                                f"{{\\c{sec_color}\\b1\\bord{active_bord}\\shad{active_shad}"
+                                f"\\fscx{active_scale}\\fscy{active_scale}"
+                                f"\\t(0,90,\\fscx{active_settle}\\fscy{active_settle})}}"
+                                f"{w.word}{{\\r}}"
+                            )
                             chunk_display.append(pop_word)
                         else:
-                            chunk_display.append(w.word)
+                            if is_emp:
+                                # Inactive keyword: high-contrast pure white bold emphasis
+                                chunk_display.append(f"{{\\b1\\c&H00FFFFFF&}}{w.word}{{\\r}}")
+                            else:
+                                chunk_display.append(w.word)
 
                     line_text = " ".join(chunk_display)
                     event_lines.append(f"Dialogue: 0,{start_str},{end_str},ProCaptions,,0,0,0,,{line_text}")

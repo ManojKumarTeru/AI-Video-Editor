@@ -56,8 +56,37 @@ def cmd_process(args):
         raw_video = inputs["video"][0].path
         orig_duration = inputs["video"][0].duration_seconds
 
-    ext_mic = Path(args.mic).resolve() if getattr(args, "mic", None) else (inputs["audio"][0].path if inputs["audio"] else None)
-    bg_music = Path(args.music).resolve() if getattr(args, "music", None) else (inputs["music"][0].path if inputs["music"] else None)
+    # 1. External Mic discovery:
+    # Only use if explicitly passed with --mic, OR if an audio file exists matching this video's stem (e.g. test3.wav)
+    ext_mic = None
+    if getattr(args, "mic", None):
+        ext_mic = Path(args.mic).resolve()
+    elif inputs["audio"]:
+        matching_mics = [
+            a.path for a in inputs["audio"]
+            if a.path.stem.lower() in (
+                raw_video.stem.lower(),
+                f"{raw_video.stem.lower()}_mic",
+                f"{raw_video.stem.lower()}_audio",
+                f"{raw_video.stem.lower()}_synced"
+            )
+        ]
+        if matching_mics:
+            ext_mic = matching_mics[0]
+
+    # 2. Background Music discovery:
+    # Only use if explicitly passed with --music, OR if real music file exists (excluding test artifacts)
+    bg_music = None
+    if getattr(args, "music", None):
+        bg_music = Path(args.music).resolve()
+    elif inputs["music"]:
+        user_music = [
+            m.path for m in inputs["music"]
+            if not m.path.name.lower().startswith("ambient_bg_music") and "test" not in m.path.stem.lower()
+        ]
+        if user_music:
+            bg_music = user_music[0]
+
 
     print(f"\n[1/7] 🔍 Selected Video: '{raw_video.name}' ({orig_duration:.1f}s)")
     if ext_mic:
@@ -75,11 +104,21 @@ def cmd_process(args):
     backup_path = exporter.backup_originals()
 
     current_video = raw_video
+    audio_kit = getattr(selected_kit, "audio", None)
     audio_pipe = AudioPipeline(config.AudioConfig(
         sfx_pop_volume=selected_kit.audio.pop_volume,
-        sfx_flash_volume=getattr(selected_kit.audio, "flash_volume", 0.45),
+        sfx_click_volume=getattr(audio_kit, "click_volume", 0.24),
+        sfx_paper_volume=getattr(audio_kit, "paper_volume", 0.28),
+        sfx_flash_volume=getattr(audio_kit, "flash_volume", 0.45),
         sfx_whoosh_volume=selected_kit.audio.whoosh_volume,
-        sfx_thump_volume=selected_kit.audio.thump_volume
+        sfx_whoosh_airy_volume=getattr(audio_kit, "whoosh_airy_volume", 0.36),
+        sfx_thump_volume=selected_kit.audio.thump_volume,
+        warmth_boost_db=getattr(audio_kit, "warmth_boost_db", 1.8),
+        presence_boost_db=getattr(audio_kit, "presence_boost_db", 2.5),
+        music_base_volume=getattr(audio_kit, "music_base_volume", 0.14),
+        ducking_ratio=getattr(audio_kit, "ducking_ratio", 6.5),
+        ducking_threshold=getattr(audio_kit, "ducking_threshold", 0.03),
+        music_fade_out_sec=getattr(audio_kit, "music_fade_out_sec", 0.60)
     ))
 
     # --- STEP 3: Auto-Synchronize External Microphone (if present) ---
@@ -136,7 +175,11 @@ def cmd_process(args):
         shadow_width=selected_kit.subtitles.shadow_width,
         margin_bottom=selected_kit.subtitles.margin_bottom,
         background_box=selected_kit.subtitles.background_pill,
-        kinetic_bounce_enabled=not getattr(args, "no_kinetic", False)
+        kinetic_bounce_enabled=not getattr(args, "no_kinetic", False),
+        kinetic_scale=getattr(selected_kit.subtitles, "kinetic_scale", 118),
+        settle_scale=106,
+        emphasis_enabled=True,
+        format=args.format
     )
     transcriber.export_ass(segments, ass_path, style_cfg=sub_cfg)
 
@@ -158,17 +201,35 @@ def cmd_process(args):
 
     # Plan dynamic virtual multi-cam punch-in cuts from speech segments
     zoom_intervals = []
+    z_scale_med = getattr(args, "zoom_scale", None)
+    z_wide_dur = getattr(args, "zoom_interval", None)
+    z_zoom_dur = getattr(args, "zoom_duration", None)
+    headroom = 0.35
+
     if not getattr(args, "no_zooms", False) and segments:
         is_shorts = (args.format == "shorts")
-        z_wide_dur = 1.8 if is_shorts else getattr(args, "zoom_interval", 4.0)
-        z_zoom_dur = 3.0 if is_shorts else getattr(args, "zoom_duration", 3.8)
+        cam_kit = getattr(selected_kit, "camera", None)
+        if cam_kit:
+            z_wide_dur = z_wide_dur or (cam_kit.wide_hold_shorts if is_shorts else cam_kit.wide_hold_longform)
+            z_zoom_dur = z_zoom_dur or (cam_kit.zoom_hold_shorts if is_shorts else cam_kit.zoom_hold_longform)
+            z_scale_med = z_scale_med or cam_kit.scale_medium
+            z_scale_tight = cam_kit.scale_tight
+            headroom = cam_kit.headroom_factor
+        else:
+            z_wide_dur = z_wide_dur or (1.8 if is_shorts else 4.0)
+            z_zoom_dur = z_zoom_dur or (3.0 if is_shorts else 3.8)
+            z_scale_med = z_scale_med or 1.15
+            z_scale_tight = round(z_scale_med + 0.06, 2)
+            headroom = 0.35
+
         z_blackout_start = 1.0 if is_shorts else 2.5
         z_blackout_end = 1.0 if is_shorts else 2.5
 
         zoom_intervals = plan_zooms(
             segments,
             total_duration=orig_duration,
-            scale=getattr(args, "zoom_scale", 1.15),
+            scale=z_scale_med,
+            scale_tight=z_scale_tight,
             zoom_duration=z_zoom_dur,
             min_wide_duration=z_wide_dur,
             blackout_start=z_blackout_start,
@@ -177,7 +238,11 @@ def cmd_process(args):
         if zoom_intervals:
             print(f"🎬 Directed {len(zoom_intervals)} semantic attention punch-in shot(s):")
             for z in zoom_intervals:
-                print(f"   🎥 [{z.start_time:.2f}s - {z.end_time:.2f}s]: {z.reason}")
+                print(f"   🎥 [{z.start_time:.2f}s - {z.end_time:.2f}s] ({z.scale:.2f}x): {z.reason}")
+    else:
+        z_scale_med = z_scale_med or 1.15
+        z_wide_dur = z_wide_dur or 4.0
+        z_zoom_dur = z_zoom_dur or 3.8
 
     # Detect spoken analogies & visual metaphor B-roll cards
     broll_overlays = []
@@ -205,18 +270,19 @@ def cmd_process(args):
     # Prepare tactile micro-sound effect triggers (pops on badges, whooshes on camera zooms, thumps on key takeaways)
     sfx_events = []
     if not getattr(args, "no_sfx", False):
+        is_tharun = (getattr(args, "kit", "") == "tharun_speaks")
         for c in callouts:
             if not getattr(args, "no_impact", False) and getattr(c, "category", "") in ("TECH", "KEY"):
                 sfx_events.append((c.start_time, "thump"))
             else:
-                sfx_events.append((c.start_time, "pop"))
+                sfx_events.append((c.start_time, "click" if is_tharun else "pop"))
         for b in broll_overlays:
-            sfx_events.append((b.start_time, "pop"))
+            sfx_events.append((b.start_time, "paper" if is_tharun else "pop"))
         for z in zoom_intervals:
             # Camera Flash & Shutter hits right on the punch-in cut (18ms pre-roll for mirror flip)
             sfx_events.append((max(0.0, z.start_time - 0.018), "camera_flash"))
             # Smooth pull-back airy whoosh for zoom out
-            sfx_events.append((max(0.0, z.end_time - 0.05), "whoosh_out"))
+            sfx_events.append((max(0.0, z.end_time - 0.05), "whoosh_airy" if is_tharun else "whoosh_out"))
         sfx_events.sort(key=lambda x: x[0])
 
     # --- STEP 6: Audio Pipeline & Mastering ---
@@ -245,9 +311,10 @@ def cmd_process(args):
         callout_duration=getattr(args, "callout_duration", 1.3),
         callout_min_interval=getattr(args, "callout_interval", 3.5),
         zooms_enabled=not getattr(args, "no_zooms", False),
-        zoom_scale=getattr(args, "zoom_scale", 1.15),
-        zoom_duration=getattr(args, "zoom_duration", 3.8),
-        zoom_min_interval=getattr(args, "zoom_interval", 5.5),
+        zoom_scale=z_scale_med,
+        zoom_duration=z_zoom_dur,
+        zoom_min_interval=z_wide_dur,
+        zoom_headroom_factor=headroom,
         color_grade_enabled=not getattr(args, "no_grade", False),
         grade_contrast=selected_kit.grading.contrast,
         grade_saturation=selected_kit.grading.saturation,
@@ -418,7 +485,25 @@ def cmd_transcribe(args):
         ass_path = config.OUTPUT_SUBTITLES_DIR / f"{f.stem}.ass"
         
         transcriber.export_srt(segments, srt_path)
-        transcriber.export_ass(segments, ass_path)
+        kit_choice = getattr(args, "kit", "creator_elite")
+        from core.kits import AVAILABLE_KITS
+        selected_kit = AVAILABLE_KITS.get(kit_choice, AVAILABLE_KITS["creator_elite"])
+        sub_cfg = config.SubtitleConfig(
+            font_name=selected_kit.subtitles.font_name,
+            font_size=selected_kit.subtitles.font_size,
+            primary_color=selected_kit.subtitles.primary_color,
+            secondary_color=selected_kit.subtitles.secondary_color,
+            outline_width=selected_kit.subtitles.outline_width,
+            shadow_width=selected_kit.subtitles.shadow_width,
+            margin_bottom=selected_kit.subtitles.margin_bottom,
+            background_box=selected_kit.subtitles.background_pill,
+            kinetic_bounce_enabled=not getattr(args, "no_kinetic", False),
+            kinetic_scale=getattr(selected_kit.subtitles, "kinetic_scale", 118),
+            settle_scale=106,
+            emphasis_enabled=True,
+            format=getattr(args, "format", "landscape")
+        )
+        transcriber.export_ass(segments, ass_path, style_cfg=sub_cfg)
 
     print("\n✅ All transcriptions completed!")
     print(f"Subtitles exported to: {config.OUTPUT_SUBTITLES_DIR}")
@@ -458,7 +543,25 @@ def cmd_edit(args):
 def cmd_audio(args):
     """Master audio track, sync external mic, and mix background music with ducking."""
     config.ensure_directories()
-    pipeline = AudioPipeline()
+    from core.kits import get_production_kit
+    selected_kit = get_production_kit(getattr(args, "kit", "creator_elite"))
+    audio_kit = getattr(selected_kit, "audio", None)
+    audio_cfg = config.AudioConfig(
+        sfx_pop_volume=selected_kit.audio.pop_volume,
+        sfx_click_volume=getattr(audio_kit, "click_volume", 0.24),
+        sfx_paper_volume=getattr(audio_kit, "paper_volume", 0.28),
+        sfx_flash_volume=getattr(audio_kit, "flash_volume", 0.45),
+        sfx_whoosh_volume=selected_kit.audio.whoosh_volume,
+        sfx_whoosh_airy_volume=getattr(audio_kit, "whoosh_airy_volume", 0.36),
+        sfx_thump_volume=selected_kit.audio.thump_volume,
+        warmth_boost_db=getattr(audio_kit, "warmth_boost_db", 1.8),
+        presence_boost_db=getattr(audio_kit, "presence_boost_db", 2.5),
+        music_base_volume=getattr(audio_kit, "music_base_volume", 0.14),
+        ducking_ratio=getattr(audio_kit, "ducking_ratio", 6.5),
+        ducking_threshold=getattr(audio_kit, "ducking_threshold", 0.03),
+        music_fade_out_sec=getattr(audio_kit, "music_fade_out_sec", 0.60)
+    )
+    pipeline = AudioPipeline(audio_cfg)
 
     if args.file:
         target_video = Path(args.file)
@@ -472,19 +575,25 @@ def cmd_audio(args):
             return
         target_video = videos[0]
 
-    # Discover mic audio if any
-    ext_audio = Path(args.mic) if args.mic else None
-    if not ext_audio and config.INPUT_AUDIO_DIR.exists():
-        audios = list(config.INPUT_AUDIO_DIR.glob("*.wav")) + list(config.INPUT_AUDIO_DIR.glob("*.mp3"))
-        if audios:
-            ext_audio = audios[0]
+    # Discover mic audio if any (only if explicitly specified or matching video filename)
+    ext_audio = None
+    if getattr(args, "mic", None):
+        ext_audio = Path(args.mic).resolve()
+    elif config.INPUT_AUDIO_DIR.exists():
+        matching = [
+            p for p in config.INPUT_AUDIO_DIR.iterdir()
+            if p.is_file() and p.suffix.lower() in {".wav", ".mp3", ".m4a"} and p.stem.lower() in (
+                target_video.stem.lower(),
+                f"{target_video.stem.lower()}_mic",
+                f"{target_video.stem.lower()}_audio"
+            )
+        ]
+        if matching:
+            ext_audio = matching[0]
 
-    # Discover music if any
-    bg_music = Path(args.music) if args.music else None
-    if not bg_music and config.INPUT_MUSIC_DIR.exists():
-        tracks = list(config.INPUT_MUSIC_DIR.glob("*.mp3")) + list(config.INPUT_MUSIC_DIR.glob("*.wav"))
-        if tracks:
-            bg_music = tracks[0]
+    # Discover music if explicitly specified
+    bg_music = Path(args.music).resolve() if getattr(args, "music", None) else None
+
 
     out_video = config.OUTPUT_FINAL_DIR / f"{target_video.stem}_mastered_audio.mp4"
     pipeline.process_video_audio(target_video, out_video, external_audio=ext_audio, music_file=bg_music)
@@ -507,9 +616,10 @@ def cmd_polish(args):
         callout_duration=getattr(args, "callout_duration", 1.3),
         callout_min_interval=getattr(args, "callout_interval", 3.5),
         zooms_enabled=not getattr(args, "no_zooms", False),
-        zoom_scale=getattr(args, "zoom_scale", 1.15),
-        zoom_duration=getattr(args, "zoom_duration", 3.8),
-        zoom_min_interval=getattr(args, "zoom_interval", 5.5),
+        zoom_scale=getattr(args, "zoom_scale", getattr(getattr(selected_kit, "camera", None), "scale_medium", 1.15)),
+        zoom_duration=getattr(args, "zoom_duration", getattr(getattr(selected_kit, "camera", None), "zoom_hold_longform", 3.8)),
+        zoom_min_interval=getattr(args, "zoom_interval", getattr(getattr(selected_kit, "camera", None), "wide_hold_longform", 4.0)),
+        zoom_headroom_factor=getattr(getattr(selected_kit, "camera", None), "headroom_factor", 0.35),
         color_grade_enabled=not getattr(args, "no_grade", False),
         grade_contrast=selected_kit.grading.contrast,
         grade_saturation=selected_kit.grading.saturation,
@@ -573,12 +683,19 @@ def cmd_polish(args):
                         print(f"✨ Extracted {len(callouts)} right-side attention callout(s)")
                 if not getattr(args, "no_zooms", False):
                     v_dur = float(probe_media(target_video).get("format", {}).get("duration", 60.0))
+                    cam_kit = getattr(selected_kit, "camera", None)
+                    p_scale = getattr(args, "zoom_scale", None) or getattr(cam_kit, "scale_medium", 1.15)
+                    p_scale_tight = getattr(cam_kit, "scale_tight", round(p_scale + 0.06, 2))
+                    p_zoom_dur = getattr(args, "zoom_duration", None) or getattr(cam_kit, "zoom_hold_longform", 3.8)
+                    p_wide_dur = getattr(args, "zoom_interval", None) or getattr(cam_kit, "wide_hold_longform", 4.0)
+
                     zoom_intervals = plan_zooms(
                         seg_list,
                         total_duration=v_dur,
-                        scale=getattr(args, "zoom_scale", 1.15),
-                        zoom_duration=getattr(args, "zoom_duration", 3.8),
-                        min_wide_duration=getattr(args, "zoom_interval", 5.5)
+                        scale=p_scale,
+                        scale_tight=p_scale_tight,
+                        zoom_duration=p_zoom_dur,
+                        min_wide_duration=p_wide_dur
                     )
                     if zoom_intervals:
                         print(f"🎬 Directed {len(zoom_intervals)} virtual multi-cam punch-in shot(s)")
@@ -638,14 +755,17 @@ def cmd_test(args):
         import test_phase4
         test_phase4.run_phase4_tests()
     elif args.phase == 5:
+        import test_tharun_pipeline
+        test_tharun_pipeline.run_tharun_audio_tests()
         import test_end_to_end
         test_end_to_end.run_end_to_end_test()
     else:
-        import test_phase1, test_phase2, test_phase3, test_phase4, test_end_to_end
+        import test_phase1, test_phase2, test_phase3, test_phase4, test_tharun_pipeline, test_end_to_end
         test_phase1.run_phase1_tests()
         test_phase2.run_phase2_tests()
         test_phase3.run_phase3_tests()
         test_phase4.run_phase4_tests()
+        test_tharun_pipeline.run_tharun_audio_tests()
         test_end_to_end.run_end_to_end_test()
 
 
@@ -701,7 +821,7 @@ def main():
     p_process.add_argument("--no-impact", action="store_true", help="Disable sub-bass impact thumps on key takeaways")
     p_process.add_argument("--no-motion", action="store_true", help="Disable 5+ YOE animated motion graphics (fallback to static cards)")
     p_process.add_argument("--no-defocus", action="store_true", help="Disable cinematic background lens blur during active graphics")
-    p_process.add_argument("--kit", default="creator_elite", choices=["creator_elite", "neon_cyber", "minimal_studio"], help="Production style & sound kit preset")
+    p_process.add_argument("--kit", default="creator_elite", choices=["creator_elite", "neon_cyber", "minimal_studio", "tharun_speaks"], help="Production style & sound kit preset")
     p_process.set_defaults(func=cmd_process)
 
     # Command: inspect
@@ -715,6 +835,8 @@ def main():
     p_transcribe.add_argument("--language", "-l", default="te", help="Input speech language (default: te for Telugu)")
     p_transcribe.add_argument("--task", default="translate", choices=["translate", "transcribe"], help="Subtitle task: translate to English script or transcribe")
     p_transcribe.add_argument("--force", action="store_true", help="Force recomputation bypassing cache")
+    p_transcribe.add_argument("--kit", default="creator_elite", choices=["creator_elite", "neon_cyber", "minimal_studio", "tharun_speaks"], help="Style kit preset for subtitles")
+    p_transcribe.add_argument("--format", default="landscape", choices=["youtube", "shorts", "landscape"], help="Pacing format (youtube/shorts)")
     p_transcribe.set_defaults(func=cmd_transcribe)
 
     # Command: edit
@@ -730,6 +852,7 @@ def main():
     p_audio.add_argument("--file", "-f", type=str, default=None, help="Video file to process")
     p_audio.add_argument("--mic", "-a", type=str, default=None, help="External microphone audio file")
     p_audio.add_argument("--music", "-m", type=str, default=None, help="Background music audio file")
+    p_audio.add_argument("--kit", default="creator_elite", choices=["creator_elite", "neon_cyber", "minimal_studio", "tharun_speaks"], help="Production style & sound kit preset")
     p_audio.set_defaults(func=cmd_audio)
 
     # Command: polish
@@ -759,7 +882,7 @@ def main():
     p_polish.add_argument("--no-impact", action="store_true", help="Disable sub-bass impact thumps on key takeaways")
     p_polish.add_argument("--no-motion", action="store_true", help="Disable 5+ YOE animated motion graphics (fallback to static cards)")
     p_polish.add_argument("--no-defocus", action="store_true", help="Disable cinematic background lens blur during active graphics")
-    p_polish.add_argument("--kit", default="creator_elite", choices=["creator_elite", "neon_cyber", "minimal_studio"], help="Production style & sound kit preset")
+    p_polish.add_argument("--kit", default="creator_elite", choices=["creator_elite", "neon_cyber", "minimal_studio", "tharun_speaks"], help="Production style & sound kit preset")
     p_polish.set_defaults(func=cmd_polish)
 
     # Command: shorts

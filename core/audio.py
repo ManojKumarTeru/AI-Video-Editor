@@ -164,14 +164,22 @@ class AudioPipeline:
         print(f"✅ External microphone audio synced and mapped -> '{output_path.name}'")
         return output_path, offset_sec
 
-    def master_voice_track(self, input_media_path: Path, output_wav_path: Path) -> Path:
+    def master_voice_track(
+        self,
+        input_media_path: Path,
+        output_wav_path: Path,
+        duration: Optional[float] = None
+    ) -> Path:
         """
-        Applies professional voice mastering:
+        Applies professional broadcast voice mastering:
         - HPF 80Hz (cuts handling noise and electrical hum)
         - LPF 12kHz (cuts background hiss)
-        - 3kHz presence boost (+2.5dB vocal clarity)
+        - Chest Warmth EQ (220Hz +1.8dB intimate podcast body)
+        - 3.2kHz presence boost (+2.5dB vocal clarity)
+        - Pre-mastering noise gate & dynamic de-esser
         - Soft-knee dynamic compression (balances whisper vs loud speech)
         - EBU R128 loudness normalization (-14 LUFS, -1.0 dB True Peak)
+        - Micro comfort fade-in (100ms) and fade-out (100ms)
         """
         input_media_path = Path(input_media_path).resolve()
         output_wav_path = Path(output_wav_path).resolve()
@@ -206,15 +214,29 @@ class AudioPipeline:
         if getattr(self.cfg, "deesser_enabled", True):
             audio_filters.append("deesser=i=0.7:f=0.5:m=0.5:s=o")
 
-        # 6. EQ presence boost, soft-knee compression, and EBU R128 loudness normalization
+        # 6. Vocal Warmth / Chest Resonance EQ (Intimate podcast body at 220Hz)
+        warmth_db = getattr(self.cfg, "warmth_boost_db", 1.8)
+        warmth_hz = getattr(self.cfg, "vocal_warmth_hz", 220)
+        if warmth_db > 0:
+            audio_filters.append(f"equalizer=f={warmth_hz}:t=q:w=1.2:g={warmth_db:.1f}")
+
+        # 7. EQ presence boost, soft-knee compression, and EBU R128 loudness normalization
+        presence_db = getattr(self.cfg, "presence_boost_db", 2.5)
         audio_filters.extend([
-            f"equalizer=f=3000:t=q:w=1.5:g={self.cfg.presence_boost_db}",
+            f"equalizer=f=3200:t=q:w=1.4:g={presence_db:.1f}",
             f"acompressor=threshold={self.cfg.compression_threshold_db}dB:ratio={self.cfg.compression_ratio}:attack=15:release=120:makeup=2dB",
             f"loudnorm=I={self.cfg.target_lufs}:TP={self.cfg.true_peak}:LRA={self.cfg.lra}"
         ])
+
+        # 8. Micro Audio Fade-Out (Audio Comfort at end of clip)
+        fade_out = getattr(self.cfg, "micro_fade_out_sec", 0.10)
+        if duration and duration > (fade_out * 2):
+            st_out = max(0.0, duration - fade_out)
+            audio_filters.append(f"afade=t=out:st={st_out:.3f}:d={fade_out:.2f}")
+
         af_string = ",".join(audio_filters)
 
-        print(f"Mastering voice track to -14 LUFS (EBU R128)...")
+        print(f"Mastering voice track to -14 LUFS (EBU R128 with vocal warmth & de-esser)...")
         cmd = [
             "ffmpeg", "-y",
             "-i", str(input_media_path),
@@ -236,26 +258,34 @@ class AudioPipeline:
     ) -> Path:
         """
         Mixes background music with professional sidechain ducking:
-        - When voice is active, music volume drops automatically by ~16dB
-        - During pauses and transitions, music volume smoothly rises
-        - Loops music seamlessly if shorter than total video duration
+        - Baseline ambient volume (13-16%)
+        - Deep dynamic sidechain ducking when speech is detected (-14dB drop)
+        - Natural 480ms release swell during pauses
+        - Smooth tail fade-out for audio comfort
         """
         voice_wav_path = Path(voice_wav_path).resolve()
         music_path = Path(music_path).resolve()
         output_mixed_path = Path(output_mixed_path).resolve()
         output_mixed_path.parent.mkdir(parents=True, exist_ok=True)
 
-        print(f"Mixing background music with sidechain ducking around voice...")
+        music_vol = getattr(self.cfg, "music_base_volume", 0.14)
+        duck_thresh = getattr(self.cfg, "ducking_threshold", 0.03)
+        duck_ratio = getattr(self.cfg, "ducking_ratio", 6.5)
+        fade_out_sec = getattr(self.cfg, "music_fade_out_sec", 0.60)
+        fade_start = max(0.0, video_duration - fade_out_sec)
+
+        print(f"Mixing background music with sidechain ducking around voice (vol={music_vol:.2f}, ducking={duck_ratio:.1f}:1)...")
 
         # Sidechain filter complex:
-        # [1:a] volume adjustment and loop
-        # [music][voice] sidechaincompress: voice triggers compression of music
-        # amix: mixes mastered voice + ducked music
+        # [1:a] infinite loop, base volume, tail fade-out
+        # sidechaincompress: voice triggers compression of music
+        # amix with normalize=0 so voice level (-14 LUFS) is NOT halved!
         filter_complex = (
-            f"[1:a]aloop=loop=-1:size=2e+09,volume={self.cfg.music_base_volume}[bg_music];"
-            f"[bg_music][0:a]sidechaincompress=threshold={self.cfg.ducking_threshold}:"
-            f"ratio={self.cfg.ducking_ratio}:attack=80:release=500:makeup=1[ducked_music];"
-            f"[0:a][ducked_music]amix=inputs=2:duration=first:dropout_transition=2[aout]"
+            f"[1:a]aloop=loop=-1:size=2e+09,volume={music_vol}[bg_loop];"
+            f"[bg_loop]afade=t=out:st={fade_start:.3f}:d={fade_out_sec:.3f}[bg_faded];"
+            f"[bg_faded][0:a]sidechaincompress=threshold={duck_thresh}:"
+            f"ratio={duck_ratio}:attack=80:release=480:makeup=1[ducked_music];"
+            f"[0:a][ducked_music]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
         )
 
         cmd = [
@@ -280,7 +310,7 @@ class AudioPipeline:
         sfx_events: List[Tuple[float, str]]
     ) -> Path:
         """
-        Mixes tactile micro-sound effects (pop for badges, whoosh for camera cuts)
+        Mixes tactile micro-sound effects (UI clicks, paper slides, camera shutter flash, whooshes)
         at exact millisecond timestamps into the audio track.
         """
         base_audio_path = Path(base_audio_path).resolve()
@@ -318,15 +348,39 @@ class AudioPipeline:
                 raw = wf.readframes(wf.getnframes())
                 return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
 
-        # Pre-load variants by category
+        # Pre-load variants by category with dedicated levels
         pop_vol = getattr(self.cfg, "sfx_pop_volume", 0.22)
+        click_vol = getattr(self.cfg, "sfx_click_volume", 0.24)
+        paper_vol = getattr(self.cfg, "sfx_paper_volume", 0.28)
         whoosh_vol = getattr(self.cfg, "sfx_whoosh_volume", 0.40)
+        airy_vol = getattr(self.cfg, "sfx_whoosh_airy_volume", 0.36)
         flash_vol = getattr(self.cfg, "sfx_flash_volume", 0.45)
-        thump_vol = getattr(self.cfg, "sfx_thump_volume", 0.35)
+        thump_vol = getattr(self.cfg, "sfx_thump_volume", 0.32)
 
         flash_variants = [load_sfx_samples(p) * flash_vol for p in sfx_kit.get("flash", [])]
-        pop_variants = [load_sfx_samples(p) * pop_vol for p in sfx_kit.get("pops", [])]
-        whoosh_variants = [load_sfx_samples(p) * whoosh_vol for p in sfx_kit.get("whooshes", [])]
+
+        raw_pops = sfx_kit.get("pops", [])
+        pop_variants = []
+        for i, p in enumerate(raw_pops):
+            p_name = p.name.lower()
+            if "click_ui" in p_name or i == 4:
+                pop_variants.append(load_sfx_samples(p) * click_vol)
+            elif "paper_slide" in p_name or i == 5:
+                pop_variants.append(load_sfx_samples(p) * paper_vol)
+            else:
+                pop_variants.append(load_sfx_samples(p) * pop_vol)
+
+        raw_whooshes = sfx_kit.get("whooshes", [])
+        whoosh_variants = []
+        for i, p in enumerate(raw_whooshes):
+            w_name = p.name.lower()
+            if "airy" in w_name or i == 3:
+                whoosh_variants.append(load_sfx_samples(p) * airy_vol)
+            elif "smooth" in w_name or i == 1:
+                whoosh_variants.append(load_sfx_samples(p) * airy_vol)
+            else:
+                whoosh_variants.append(load_sfx_samples(p) * whoosh_vol)
+
         accent_variants = [load_sfx_samples(p) * (pop_vol * 0.95) for p in sfx_kit.get("accents", [])]
         impact_variants = [load_sfx_samples(p) * thump_vol for p in sfx_kit.get("impacts", [])]
 
@@ -344,15 +398,24 @@ class AudioPipeline:
             if sfx_type in ("camera_flash", "flash", "shutter") and flash_variants:
                 # Authentic Studio DSLR Mechanical Shutter & Xenon Flash Pop for Zoom-In
                 s_arr = flash_variants[0]
-            elif sfx_type in ("whoosh_in", "zoom_in") and (flash_variants or whoosh_variants):
-                # Default to camera flash for punch-in if available, otherwise whoosh
-                s_arr = flash_variants[0] if flash_variants else whoosh_variants[0]
+            elif sfx_type in ("whoosh_airy", "airy") and len(whoosh_variants) > 3:
+                # Clean airy release whoosh
+                s_arr = whoosh_variants[3]
             elif sfx_type in ("whoosh_out", "zoom_out") and len(whoosh_variants) > 1:
-                # Soft 250ms airy release whoosh for pull-back to wide
+                # Soft airy release whoosh for pull-back to wide
                 s_arr = whoosh_variants[1]
+            elif sfx_type in ("whoosh_in", "zoom_in"):
+                # Default to camera flash for punch-in if available, otherwise fast whoosh
+                s_arr = flash_variants[0] if flash_variants else (whoosh_variants[0] if whoosh_variants else None)
             elif sfx_type == "whoosh" and whoosh_variants:
                 s_arr = whoosh_variants[whoosh_idx % len(whoosh_variants)]
                 whoosh_idx += 1
+            elif sfx_type in ("click", "ui_click", "tap") and len(pop_variants) > 4:
+                # Digital UI mouse-click (Tharun Speaks style)
+                s_arr = pop_variants[4]
+            elif sfx_type in ("paper", "slide", "card_reveal") and len(pop_variants) > 5:
+                # Textured paper slide foley (Tharun Speaks style)
+                s_arr = pop_variants[5]
             elif sfx_type in ("thump", "impact") and impact_variants:
                 s_arr = impact_variants[impact_idx % len(impact_variants)]
                 impact_idx += 1
@@ -384,7 +447,7 @@ class AudioPipeline:
             "ffmpeg", "-y",
             "-i", str(base_audio_path),
             "-i", str(temp_sfx_timeline),
-            "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:dropout_transition=0[aout]",
+            "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]",
             "-map", "[aout]",
             "-ar", "48000",
             "-ac", "2",
@@ -460,7 +523,7 @@ class AudioPipeline:
 
         # Step 2: Master voice
         temp_mastered_wav = config.TEMP_DIR / f"{video_path.stem}_mastered.wav"
-        self.master_voice_track(source_for_mastering, temp_mastered_wav)
+        self.master_voice_track(source_for_mastering, temp_mastered_wav, duration=duration)
 
         # Step 3: Music mixing (if provided)
         final_audio_track = temp_mastered_wav
@@ -468,6 +531,7 @@ class AudioPipeline:
             temp_mixed_wav = config.TEMP_DIR / f"{video_path.stem}_music_mix.wav"
             self.mix_background_music(temp_mastered_wav, Path(music_file), temp_mixed_wav, duration)
             final_audio_track = temp_mixed_wav
+
 
         # Step 4: Micro-SFX mixing (if tactile SFX enabled and events present)
         temp_sfx_mixed = None

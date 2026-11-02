@@ -316,12 +316,15 @@ class VisualEngine:
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         escaped_ass = escape_filter_path(ass_path)
+        fonts_dir = getattr(config, "FONTS_DIR", config.ASSETS_DIR / "fonts")
+        escaped_fonts = escape_filter_path(fonts_dir)
+        vf_filter = f"ass=filename='{escaped_ass}':fontsdir='{escaped_fonts}'" if fonts_dir.exists() else f"ass=filename='{escaped_ass}'"
         print(f"Burning styled captions into '{video_path.name}'...")
 
         cmd = [
             "ffmpeg", "-y",
             "-i", str(video_path),
-            "-vf", f"ass=filename='{escaped_ass}'",
+            "-vf", vf_filter,
             "-c:v", "libx264",
             "-crf", "18",
             "-preset", "fast",
@@ -355,21 +358,54 @@ class VisualEngine:
         width = int(v_st.get("width", 1920))
         height = int(v_st.get("height", 1080))
 
-        scale = self.cfg.zoom_scale
-        crop_w = int(width / scale)
-        crop_w = crop_w if crop_w % 2 == 0 else crop_w - 1
-        crop_h = int(height / scale)
-        crop_h = crop_h if crop_h % 2 == 0 else crop_h - 1
-        crop_x = int((width - crop_w) / 2)
-        crop_y = int((height - crop_h) * self.cfg.zoom_headroom_factor)
+        med_intervals = [z for z in zoom_intervals if getattr(z, "scale", self.cfg.zoom_scale) < 1.18]
+        tight_intervals = [z for z in zoom_intervals if getattr(z, "scale", self.cfg.zoom_scale) >= 1.18]
+        headroom = getattr(self.cfg, "zoom_headroom_factor", 0.34)
 
-        # Build overlay enable expression from intervals
-        enable_expr = "+".join(f"between(t,{z.start_time:.2f},{z.end_time:.2f})" for z in zoom_intervals)
-        filter_complex = (
-            f"[0:v]split=2[base][zsrc];"
-            f"[zsrc]crop={crop_w}:{crop_h}:{crop_x}:{crop_y},scale={width}:{height}:flags=bicubic[zoomed];"
-            f"[base][zoomed]overlay=0:0:enable='{enable_expr}'[vout]"
-        )
+        if med_intervals and tight_intervals:
+            s_med = round(min(z.scale for z in med_intervals), 3)
+            s_tight = round(max(z.scale for z in tight_intervals), 3)
+
+            mw_w = int(width / s_med)
+            mw_w = mw_w if mw_w % 2 == 0 else mw_w - 1
+            mw_h = int(height / s_med)
+            mw_h = mw_h if mw_h % 2 == 0 else mw_h - 1
+            mw_x = int((width - mw_w) / 2)
+            mw_y = int((height - mw_h) * headroom)
+
+            tw_w = int(width / s_tight)
+            tw_w = tw_w if tw_w % 2 == 0 else tw_w - 1
+            tw_h = int(height / s_tight)
+            tw_h = tw_h if tw_h % 2 == 0 else tw_h - 1
+            tw_x = int((width - tw_w) / 2)
+            tw_y = int((height - tw_h) * headroom)
+
+            med_expr = "+".join(f"between(t,{z.start_time:.2f},{z.end_time:.2f})" for z in med_intervals)
+            tight_expr = "+".join(f"between(t,{z.start_time:.2f},{z.end_time:.2f})" for z in tight_intervals)
+
+            filter_complex = (
+                f"[0:v]split=3[base][zsrc_med][zsrc_tight];"
+                f"[zsrc_med]crop={mw_w}:{mw_h}:{mw_x}:{mw_y},scale={width}:{height}:flags=bicubic[zoomed_med];"
+                f"[zsrc_tight]crop={tw_w}:{tw_h}:{tw_x}:{tw_y},scale={width}:{height}:flags=bicubic[zoomed_tight];"
+                f"[base][zoomed_med]overlay=0:0:enable='{med_expr}'[v_med];"
+                f"[v_med][zoomed_tight]overlay=0:0:enable='{tight_expr}'[vout]"
+            )
+        else:
+            active_list = med_intervals or tight_intervals
+            active_scale = getattr(active_list[0], "scale", self.cfg.zoom_scale) if active_list else self.cfg.zoom_scale
+            crop_w = int(width / active_scale)
+            crop_w = crop_w if crop_w % 2 == 0 else crop_w - 1
+            crop_h = int(height / active_scale)
+            crop_h = crop_h if crop_h % 2 == 0 else crop_h - 1
+            crop_x = int((width - crop_w) / 2)
+            crop_y = int((height - crop_h) * headroom)
+
+            enable_expr = "+".join(f"between(t,{z.start_time:.2f},{z.end_time:.2f})" for z in zoom_intervals)
+            filter_complex = (
+                f"[0:v]split=2[base][zsrc];"
+                f"[zsrc]crop={crop_w}:{crop_h}:{crop_x}:{crop_y},scale={width}:{height}:flags=bicubic[zoomed];"
+                f"[base][zoomed]overlay=0:0:enable='{enable_expr}'[vout]"
+            )
 
         print(f"Applying virtual multi-cam punch-in cuts ({len(zoom_intervals)} close-up camera angles)...")
 
@@ -563,10 +599,13 @@ class VisualEngine:
             else:
                 prev_tag = "[0:v]"
 
-            # Professional 16:9 PIP broadcast card dimensions (upper-left negative space, 0 blur on camera)
-            card_w = int(width * 0.32)
+            # Professional PIP broadcast card dimensions (adaptive for 16:9 Long-Form and 9:16 Shorts)
+            is_shorts = (getattr(self.cfg, "format", "landscape") == "shorts" or height > width)
+            is_tharun = (getattr(self.cfg, "kit_name", "") == "tharun_speaks")
+
+            card_w = int(width * 0.44) if is_shorts else int(width * 0.32)
             card_h = int(card_w * 9 / 16)
-            card_x = int(width * 0.04)
+            card_x = int(width * 0.05) if is_shorts else int(width * 0.04)
             card_y = int(height * 0.08)
 
             for idx, (b, media_p, is_anim) in enumerate(valid_brolls, start=1):
@@ -574,20 +613,27 @@ class VisualEngine:
                 st = b.start_time
                 et = b.end_time
                 fade_d = 0.20
+                inner_rim = "white@0.22" if is_tharun else "0x38bdf8@0.80"
+                outer_glass = "0x0b0f17@0.92"
+
                 if is_anim:
-                    # Synchronize transparent animated video with smooth alpha fade
+                    # Synchronize stock/animated video with sleek dark glass frame and smooth alpha fade
                     v_chain_parts.append(
-                        f"[{idx}:v]setpts=PTS-STARTPTS+{st:.2f}/TB,scale={card_w}:{card_h},"
+                        f"[{idx}:v]setpts=PTS-STARTPTS+{st:.2f}/TB,"
+                        f"scale={card_w}:{card_h}:force_original_aspect_ratio=decrease,"
+                        f"pad={card_w}:{card_h}:(ow-iw)/2:(oh-ih)/2:color=black,"
+                        f"pad=w={card_w + 2}:h={card_h + 2}:x=1:y=1:color={inner_rim},"
+                        f"pad=w={card_w + 8}:h={card_h + 8}:x=3:y=3:color={outer_glass},"
                         f"format=rgba,fade=t=in:st={st:.2f}:d={fade_d:.2f}:alpha=1,"
                         f"fade=t=out:st={et - fade_d:.2f}:d={fade_d:.2f}:alpha=1[bimg{idx}];"
                         f"{prev_tag}[bimg{idx}]overlay={card_x}:{card_y}:enable='between(t,{st:.2f},{et:.2f})'{next_tag}"
                     )
                 else:
-                    # Broadcast 16:9 card with cyan accent rim, dark glass border, and buttery-smooth alpha fade
+                    # Broadcast card with sleek dark glass frame, subtle specular edge, and buttery-smooth alpha fade
                     v_chain_parts.append(
                         f"[{idx}:v]scale={card_w}:{card_h},"
-                        f"pad=w={card_w + 6}:h={card_h + 6}:x=3:y=3:color=0x38bdf8@0.85,"
-                        f"pad=w={card_w + 12}:h={card_h + 12}:x=3:y=3:color=0x0b0f17@0.95,"
+                        f"pad=w={card_w + 2}:h={card_h + 2}:x=1:y=1:color={inner_rim},"
+                        f"pad=w={card_w + 8}:h={card_h + 8}:x=3:y=3:color={outer_glass},"
                         f"format=rgba,fade=t=in:st={st:.2f}:d={fade_d:.2f}:alpha=1,"
                         f"fade=t=out:st={et - fade_d:.2f}:d={fade_d:.2f}:alpha=1[bimg{idx}];"
                         f"{prev_tag}[bimg{idx}]overlay={card_x}:{card_y}:enable='between(t,{st:.2f},{et:.2f})'{next_tag}"
