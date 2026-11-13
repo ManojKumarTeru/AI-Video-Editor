@@ -1,0 +1,11 @@
+{
+  "source_file": "speaker_ref.wav",
+  "sample_rate": 22050,
+  "channels": 1,
+  "duration_sec": 30.0,
+  "rms_energy": 0.1161,
+  "peak_amplitude": 0.6832,
+  "reference_wav_path": "C:\\Users\\LENOVO T480\\OneDrive\\Desktop\\AI-Editor\\assets\\voice_profile\\speaker_ref.wav",
+  "language_hint": "te+en",
+  "notes": "Extracted reference profile for Tanglish voice cloning"
+}

@@ -778,6 +778,26 @@ def cmd_doctor(args):
     check_environment.test_pip_and_ai_packages()
 
 
+def cmd_autogen(args):
+    """
+    Executes the 100% Autonomous Business Explainer Video Generation Pipeline (Nihar Explains style).
+    Zero human intervention:
+    1. Computes verified unit economics (Capex, Opex, Margins, Payback).
+    2. Writes 7-chapter long-form Tanglish script.
+    3. Synthesizes voice narration with duration profiling.
+    4. Generates 1080p procedural infographics (Ledgers, Waterfall, Scorecards).
+    5. Masters audio to -14 LUFS with tactile micro-SFX.
+    6. Assembles video and exports YouTube Master MP4 + full release package (.txt).
+    """
+    from core.autogen.orchestrator import ExplainerOrchestrator
+    orchestrator = ExplainerOrchestrator()
+    orchestrator.generate_video(
+        topic=args.topic,
+        voice_id=args.voice,
+        sample_mode=getattr(args, "sample", False)
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="🎬 AI-Editor: Local AI-Powered Video Editing Pipeline",
@@ -899,6 +919,13 @@ def main():
     # Command: doctor
     p_doctor = subparsers.add_parser("doctor", help="Check system environment, FFmpeg, and dependencies")
     p_doctor.set_defaults(func=cmd_doctor)
+
+    # Command: autogen (Autonomous Explainer Pipeline)
+    p_autogen = subparsers.add_parser("autogen", help="Autonomously generate long-form business explainer video (Nihar Explains style)")
+    p_autogen.add_argument("--topic", "-t", required=True, type=str, help="Business / franchise topic (e.g. 'Tea Time Franchise Profit Breakdown')")
+    p_autogen.add_argument("--voice", default="te-IN-MohanNeural", help="Neural voice identifier (default: te-IN-MohanNeural for Tanglish)")
+    p_autogen.add_argument("--sample", action="store_true", help="Generate a rapid 25-30 second sample preview")
+    p_autogen.set_defaults(func=cmd_autogen)
 
     args = parser.parse_args()
 
