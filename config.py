@@ -90,6 +90,7 @@ class TranscriptionConfig:
     cpu_threads: int = 4               # optimal for 8-core CPU without freezing system
     language: Optional[str] = "te"     # Default to Telugu ("te") or "auto"
     task: str = "translate"            # Default: translates foreign speech (e.g. Telugu) to English script
+    translate_to_english: bool = True  # Set False to keep Telugu words in Tanglish (English script) without English translation
     initial_prompt: str = (
         "Transcribe YouTube video speech in fluent English and Romanized Tanglish. "
         "All Telugu words must be written in standard English Latin script: "

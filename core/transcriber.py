@@ -290,20 +290,30 @@ class Transcriber:
                     model_size_or_path=self.cfg.model_size,
                     device=self.cfg.device,
                     compute_type=self.cfg.compute_type,
-                    cpu_threads=self.cfg.cpu_threads
+                    cpu_threads=self.cfg.cpu_threads,
+                    local_files_only=True
                 )
-            except Exception as e:
-                if self.cfg.model_size != "small":
-                    print(f"⚠️ Could not load '{self.cfg.model_size}' ({e}). Falling back to 'small' model...")
-                    self.cfg.model_size = "small"
+            except Exception:
+                try:
                     self.model = WhisperModel(
-                        model_size_or_path="small",
+                        model_size_or_path=self.cfg.model_size,
                         device=self.cfg.device,
                         compute_type=self.cfg.compute_type,
                         cpu_threads=self.cfg.cpu_threads
                     )
-                else:
-                    raise
+                except Exception as e:
+                    if self.cfg.model_size != "small":
+                        print(f"⚠️ Could not load '{self.cfg.model_size}' ({e}). Falling back to 'small' model...")
+                        self.cfg.model_size = "small"
+                        self.model = WhisperModel(
+                            model_size_or_path="small",
+                            device=self.cfg.device,
+                            compute_type=self.cfg.compute_type,
+                            cpu_threads=self.cfg.cpu_threads,
+                            local_files_only=True
+                        )
+                    else:
+                        raise
             print("Model loaded successfully into memory.")
         return self.model
 
@@ -330,7 +340,6 @@ class Transcriber:
 
             if cached_data:
                 print(f"Found cached transcription for '{input_media_path.name}'. Loading from cache...")
-                from core.tanglish import translate_tanglish_segments
                 loaded_segs = [
                     SubtitleSegment(
                         start=seg["start"],
@@ -340,7 +349,10 @@ class Transcriber:
                     )
                     for seg in cached_data
                 ]
-                return translate_tanglish_segments(loaded_segs)
+                if getattr(self.cfg, "translate_to_english", True):
+                    from core.tanglish import translate_tanglish_segments
+                    return translate_tanglish_segments(loaded_segs)
+                return loaded_segs
             else:
                 print(f"Cache file for '{input_media_path.name}' is empty or invalid. Recomputing fresh transcription...")
 
@@ -424,11 +436,11 @@ class Transcriber:
                     words=words
                 ))
 
-        # Step 4.5: Tanglish Semantic Translation & Normalization
-        # Converts code-switched Telugu words (e.g. 'miru' -> 'you', 'software job lo' -> 'in a software job')
-        # into natural English meaning while preserving word-level animation timestamps
-        from core.tanglish import translate_tanglish_segments
-        parsed_segments = translate_tanglish_segments(parsed_segments)
+        # Step 4.5: Optional Tanglish-to-English Semantic Translation
+        # Skipped when translate_to_english=False so Telugu words stay in Romanized Tanglish
+        if getattr(self.cfg, "translate_to_english", True):
+            from core.tanglish import translate_tanglish_segments
+            parsed_segments = translate_tanglish_segments(parsed_segments)
 
         # Step 5: Save cache (only if non-empty segments were generated)
         if parsed_segments:
@@ -556,11 +568,15 @@ class Transcriber:
         # Apply format-aware pacing chunker
         formatted_segments = self.chunk_segments_for_subtitles(segments, is_shorts=is_shorts)
 
-        outline_w = getattr(s_cfg, "outline_width", 4)
-        shadow_w = getattr(s_cfg, "shadow_width", 2)
+        outline_w = getattr(s_cfg, "outline_width", 6 if is_shorts else 4)
+        shadow_w = getattr(s_cfg, "shadow_width", 3 if is_shorts else 2)
         border_style = 3 if getattr(s_cfg, "background_box", False) else 1
-        font_size = getattr(s_cfg, "font_size", 52)
-        margin_v = getattr(s_cfg, "margin_bottom", 68)
+        font_size = 62 if is_shorts and getattr(s_cfg, "font_size", 52) == 52 else getattr(s_cfg, "font_size", 52)
+        margin_v = 390 if is_shorts and getattr(s_cfg, "margin_bottom", 68) <= 80 else getattr(s_cfg, "margin_bottom", 68)
+
+        play_res_x = 1080 if is_shorts else 1920
+        play_res_y = 1920 if is_shorts else 1080
+        margin_lr = 60 if is_shorts else 40
 
         # Kinetic bounce & emphasis parameters
         kinetic_bounce = getattr(s_cfg, "kinetic_bounce_enabled", True)
@@ -573,12 +589,12 @@ Title: AI-Editor Professional Captions
 ScriptType: v4.00+
 WrapStyle: 0
 ScaledBorderAndShadow: yes
-PlayResX: 1920
-PlayResY: 1080
+PlayResX: {play_res_x}
+PlayResY: {play_res_y}
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: ProCaptions,{font_name},{font_size},{s_cfg.primary_color},{s_cfg.secondary_color},{s_cfg.outline_color},&H80000000,-1,0,0,0,100,100,0,0,{border_style},{outline_w},{shadow_w},2,40,40,{margin_v},1
+Style: ProCaptions,{font_name},{font_size},{s_cfg.primary_color},{s_cfg.secondary_color},{s_cfg.outline_color},&H80000000,-1,0,0,0,100,100,0,0,{border_style},{outline_w},{shadow_w},2,{margin_lr},{margin_lr},{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -665,3 +681,58 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
         print(f"Styled ASS subtitles saved -> {output_ass_path}")
         return output_ass_path
+
+
+def _parse_srt_timestamp(ts: str) -> float:
+    """Parse HH:MM:SS,mmm into seconds."""
+    ts = ts.strip().replace(",", ".")
+    parts = ts.split(":")
+    if len(parts) != 3:
+        return 0.0
+    h, m, s = parts
+    return int(h) * 3600 + int(m) * 60 + float(s)
+
+
+def load_srt_as_segments(srt_path: Path) -> List[SubtitleSegment]:
+    """
+    Loads an SRT file into SubtitleSegment objects with proportional word-level timestamps
+    so verified/custom Tanglish SRTs can be rendered as kinetic spring-bounce ASS captions.
+    """
+    srt_path = Path(srt_path).resolve()
+    if not srt_path.exists():
+        raise FileNotFoundError(f"SRT file not found: {srt_path}")
+
+    raw = srt_path.read_text(encoding="utf-8").strip()
+    blocks = re.split(r"\r?\n\s*\r?\n", raw)
+    segments: List[SubtitleSegment] = []
+
+    for block in blocks:
+        lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+        if len(lines) < 2:
+            continue
+        ts_idx = 1 if "-->" in lines[1] else 0
+        if "-->" not in lines[ts_idx]:
+            continue
+        st_str, et_str = lines[ts_idx].split("-->", 1)
+        st = round(_parse_srt_timestamp(st_str), 2)
+        et = round(_parse_srt_timestamp(et_str), 2)
+        text = " ".join(lines[ts_idx + 1:]).strip()
+        words_raw = [w for w in text.split() if w]
+        if not words_raw or et <= st:
+            continue
+
+        dur = max(0.15, et - st)
+        total_chars = sum(max(2, len(w)) for w in words_raw)
+        cur = st
+        w_objs: List[WordTimestamp] = []
+        for idx, w in enumerate(words_raw):
+            share = dur * (max(2, len(w)) / total_chars)
+            w_end = et if idx == len(words_raw) - 1 else round(cur + share, 2)
+            if w_end <= cur:
+                w_end = round(cur + 0.08, 2)
+            w_objs.append(WordTimestamp(word=w, start=round(cur, 2), end=w_end, probability=0.99))
+            cur = w_end
+
+        segments.append(SubtitleSegment(start=st, end=et, text=text, words=w_objs))
+
+    return segments

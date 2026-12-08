@@ -798,6 +798,65 @@ def cmd_autogen(args):
     )
 
 
+def cmd_shorts_sync(args):
+    """
+    Frame-synced YouTube Shorts editor for pairing raw video/screen-recordings
+    with external voiceover audio and Tanglish kinetic subtitles.
+    """
+    from core.shorts_sync import ShortsSyncPipeline, ShortSyncConfig, detect_fade_scenes
+
+    config.ensure_directories()
+    video_path = Path(args.video) if args.video else None
+    if not video_path:
+        vids = sorted(
+            [p for p in config.INPUT_VIDEO_DIR.iterdir() if p.is_file() and p.suffix.lower() in {".mp4", ".mov", ".mkv"}]
+        )
+        if not vids:
+            print("❌ No video files found in input/video/.")
+            return
+        video_path = vids[0]
+
+    if getattr(args, "detect_scenes", False):
+        times = detect_fade_scenes(video_path)
+        print(f"Detected scene transition timestamps in '{video_path.name}':")
+        for t in times:
+            print(f"  • {t:.3f}s")
+        return
+
+    audio_path = Path(args.audio) if args.audio else None
+    if not audio_path:
+        auds = sorted(
+            [p for p in config.INPUT_AUDIO_DIR.iterdir() if p.is_file() and p.suffix.lower() in {".wav", ".mp3", ".m4a"}]
+        )
+        if not auds:
+            print("❌ No audio files found in input/audio/.")
+            return
+        audio_path = auds[0]
+
+    cfg = ShortSyncConfig(
+        trim_start=args.trim_start,
+        trim_end=args.trim_end,
+        crop=args.crop,
+        tanglish=not args.translate,
+        keep_audio=not args.master_audio,
+        crf=args.crf,
+        color_boost=not args.no_grade,
+    )
+    pipeline = ShortsSyncPipeline(cfg)
+    result = pipeline.run(
+        video_path=video_path,
+        audio_path=audio_path,
+        output_path=Path(args.output) if args.output else None,
+        scene_plan_path=Path(args.scene_plan) if args.scene_plan else None,
+        srt_override_path=Path(args.srt) if args.srt else None,
+    )
+    print(f"\n✅ Shorts Sync Complete!")
+    print(f"   🎬 Video: {result.output_video}")
+    print(f"   📝 SRT:   {result.srt_path}")
+    print(f"   🎨 ASS:   {result.ass_path}")
+    print(f"   🛡️ QA:    Passed={result.qa_passed} | Issues={result.qa_issues}")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="🎬 AI-Editor: Local AI-Powered Video Editing Pipeline",
@@ -926,6 +985,23 @@ def main():
     p_autogen.add_argument("--voice", default="te-IN-MohanNeural", help="Neural voice identifier (default: te-IN-MohanNeural for Tanglish)")
     p_autogen.add_argument("--sample", action="store_true", help="Generate a rapid 25-30 second sample preview")
     p_autogen.set_defaults(func=cmd_autogen)
+
+    # Command: shorts-sync (Frame-Synced Tanglish Shorts Pipeline)
+    p_ss = subparsers.add_parser("shorts-sync", help="Pair video + audio into a 1080x1920 Tanglish YouTube Short")
+    p_ss.add_argument("--video", "-v", type=str, default=None, help="Input video path (defaults to first in input/video/)")
+    p_ss.add_argument("--audio", "-a", type=str, default=None, help="Input audio path (defaults to first in input/audio/)")
+    p_ss.add_argument("--output", "-o", type=str, default=None, help="Output MP4 path (defaults to output/final/<name>_Shorts_Master.mp4)")
+    p_ss.add_argument("--trim-start", type=float, default=0.0, help="Trim dead intro/spinner seconds from start")
+    p_ss.add_argument("--trim-end", type=float, default=None, help="Trim trailing seconds at end")
+    p_ss.add_argument("--crop", type=str, default="auto", help="Crop expression 'W:H:X:Y', 'auto', or 'none'")
+    p_ss.add_argument("--scene-plan", type=str, default=None, help="JSON file with reordered [{src_start, src_end, target_dur}] clips")
+    p_ss.add_argument("--srt", type=str, default=None, help="Verified SRT file to convert directly to kinetic 9:16 ASS captions")
+    p_ss.add_argument("--translate", action="store_true", help="Translate Telugu words to English instead of keeping Tanglish")
+    p_ss.add_argument("--master-audio", action="store_true", help="Run AudioPipeline mastering (default keeps audio untouched)")
+    p_ss.add_argument("--no-grade", action="store_true", help="Disable subtle mobile contrast/saturation boost")
+    p_ss.add_argument("--crf", type=int, default=17, help="H.264 CRF quality (default: 17)")
+    p_ss.add_argument("--detect-scenes", action="store_true", help="Only print detected scene transition timestamps and exit")
+    p_ss.set_defaults(func=cmd_shorts_sync)
 
     args = parser.parse_args()
 
